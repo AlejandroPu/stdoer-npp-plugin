@@ -150,6 +150,12 @@ int main()
 	Check(!IsCopyable(L"a\u200f" L"b"), "IsCopyable: right-to-left mark");
 	Check(!IsCopyable(L"a\u2066" L"b\u2069"), "IsCopyable: direction isolates");
 	Check(!IsCopyable(L"a\u061c" L"b"), "IsCopyable: Arabic letter mark");
+	Check(!IsCopyable(L"a\u200b" L"b"), "IsCopyable: zero-width space");
+	Check(!IsCopyable(L"a\u2060" L"b"), "IsCopyable: word joiner");
+	Check(!IsCopyable(L"a\ufeff" L"b"), "IsCopyable: byte-order mark");
+	Check(!IsCopyable(std::wstring(L"claude \xDB40\xDC41\xDB40\xDC42")), "IsCopyable: Unicode tag characters (hidden text)");
+	Check(IsCopyable(std::wstring(L"emoji \xD83D\xDE00 and \xD83D\xDC68\u200d\xD83D\xDCBB")), "IsCopyable: emoji, also with a zero-width joiner, are fine");
+	Check(IsCopyable(std::wstring(L"a\xDB40\xDD00" L"b")), "IsCopyable: a variation selector (not a tag character) is fine");
 	Check(IsCopyable(L"\u05e9\u05dc\u05d5\u05dd and \u0645\u0631\u062d\u0628\u0627"), "IsCopyable: ordinary Hebrew and Arabic text is fine");
 
 	// --- TerminalDirectory: where "Open PowerShell here" starts ---

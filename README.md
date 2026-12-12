@@ -109,8 +109,8 @@ Resume the session: __copy[claude --resume 00000000-0000-0000-0000-000000000000]
 - It is hidden, shown while the cursor touches it, and protected from accidental edits
   exactly like a link's path. **Hovering** shows the text that a click will copy.
 - A text that is empty or has control characters (tabs, escape sequences...) or invisible
-  direction marks is not copied: pasted into a terminal, those could do more than the text
-  shows.
+  characters (direction marks, zero-width spaces, hidden "tag" characters) is not copied:
+  pasted into a terminal, those could do more than the text shows.
 - **Right click**: Copy and Disable link (`_copy[...]` is the disabled form).
 - A typical use: a document that works as the index of your projects. Right click a
   folder link → *Open PowerShell here*, click a `__copy[...]` with the command you use

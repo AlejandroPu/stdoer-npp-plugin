@@ -190,8 +190,10 @@ Right-click menu item on a path link (`__link[...]`).
   is busy". **Nothing is run and nothing is typed anywhere.**
 - ⛔ **What cannot be copied:** an empty text, or one with a control character (C0 including
   tab, DEL, C1, and the line and paragraph separators U+2028/2029) or an invisible
-  text-direction control (U+061C, U+200E/F, U+202A-202E, U+2066-2069); see
-  `Links::IsCopyable`. A click then copies nothing and says "Nothing copied: the text is
+  text-direction control (U+061C, U+200E/F, U+202A-202E, U+2066-2069), a zero-width space,
+  word joiner or byte-order mark (U+200B, U+2060, U+FEFF) or a Unicode "tag" character
+  (U+E0000-E007F, which some programs read as hidden text); see `Links::IsCopyable`.
+  Zero-width joiners stay allowed (emoji and several scripts need them). A click then copies nothing and says "Nothing copied: the text is
   empty or has control characters". Reason: the text ends up pasted into a terminal, and an
   invisible character (an escape sequence, a Ctrl+C, a right-to-left override that makes the
   tooltip show a different order than the terminal does...) could do more than the text

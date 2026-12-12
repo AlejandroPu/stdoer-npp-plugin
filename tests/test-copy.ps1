@@ -48,7 +48,9 @@ $blocked = @(
     @{ tag = 'an ESC character inside';    text = "a$([char]27)31mb" },
     @{ tag = 'a Ctrl+C character inside';  text = "a$([char]3)b" },
     @{ tag = 'a DEL character inside';     text = "a$([char]127)b" },
-    @{ tag = 'a right-to-left override';   text = "ls $([char]0x202E)txt.exe" }
+    @{ tag = 'a right-to-left override';   text = "ls $([char]0x202E)txt.exe" },
+    @{ tag = 'a zero-width space';         text = "ls$([char]0x200B)-la" },
+    @{ tag = 'Unicode tag characters';     text = "claude $([char]0xDB40)$([char]0xDC41)$([char]0xDB40)$([char]0xDC42)" }
 )
 $lines = @()
 foreach ($c in $cases) { $lines += ('__copy[' + $c.text + ']') }

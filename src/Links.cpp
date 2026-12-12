@@ -276,13 +276,22 @@ namespace Links
 	{
 		if (text.empty())
 			return false;
-		for (const wchar_t c : text)
+		for (std::size_t i = 0; i < text.size(); ++i)
 		{
+			const wchar_t c = text[i];
 			if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029)
 				return false;
 			// Invisible text-direction controls: they change the order in which the text is shown
 			// (so the tooltip could show something other than what a terminal receives).
 			if (c == 0x061C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069))
+				return false;
+			// Invisible characters that carry no visible text: zero-width space, word joiner,
+			// byte-order mark, and the "tag" characters U+E0000-E007F (a surrogate pair), which
+			// some programs read as hidden text. (Zero-width joiners stay: emoji and several
+			// scripts need them.)
+			if (c == 0x200B || c == 0x2060 || c == 0xFEFF)
+				return false;
+			if (c == 0xDB40 && i + 1 < text.size() && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDC7F)
 				return false;
 		}
 		return true;

@@ -110,9 +110,10 @@ namespace Links
 
 	// ⛔ Can the text of a "__copy[]" be put on the clipboard? It must be non-empty and have no
 	// control characters (C0, DEL, C1, line and paragraph separators) and no invisible
-	// text-direction controls (U+061C, U+200E/F, U+202A-202E, U+2066-2069): pasted into a
-	// terminal, an invisible character could do more than the text shows, or make the tooltip
-	// show a different order than the terminal does. Tabs are control characters too (they are
+	// text-direction controls (U+061C, U+200E/F, U+202A-202E, U+2066-2069), no zero-width
+	// space / word joiner / BOM (U+200B, U+2060, U+FEFF) and no Unicode "tag" characters
+	// (U+E0000-E007F): pasted into a terminal, an invisible character could do more than the
+	// text shows, or make the tooltip show a different order than the terminal does. Tabs are control characters too (they are
 	// removed from the ends by Trim, but not accepted inside).
 	bool IsCopyable(const std::wstring& text);
 
