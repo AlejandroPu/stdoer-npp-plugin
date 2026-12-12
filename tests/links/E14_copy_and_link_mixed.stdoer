@@ -1,0 +1,8 @@
+a __link[x.txt] b __copy[cmd] c
+__link[a __copy[b] c]
+__copy[a __link[b] c]
+_copy[a] ___copy[a] __copy[a
+__copy[]
+__copy["q" # {]
+__copy[a [1] b]
+__copy[ñandú]

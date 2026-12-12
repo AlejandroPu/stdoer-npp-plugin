@@ -6,6 +6,7 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <future>
 #include <map>
 #include <memory>
@@ -73,12 +75,23 @@ namespace
 	}
 
 	// For the automated tests: with STDOER_NO_SHELL defined, the plugin logs what it would open
-	// but does not call Windows (so the tests do not open programs on anyone's screen).
+	// but does not call Windows: it opens no programs, starts no terminal and leaves the
+	// clipboard alone (so the tests do not touch anyone's screen or clipboard).
 	bool NoShell()
 	{
 		static int state = 0;
 		if (state == 0)
 			state = (::GetEnvironmentVariableW(L"STDOER_NO_SHELL", nullptr, 0) > 0) ? 2 : 1;
+		return state == 2;
+	}
+
+	// Only for the tests: with STDOER_NO_WT defined, "Open PowerShell here" does not try Windows
+	// Terminal and goes straight to the plain PowerShell window (the fallback).
+	bool NoWindowsTerminal()
+	{
+		static int state = 0;
+		if (state == 0)
+			state = (::GetEnvironmentVariableW(L"STDOER_NO_WT", nullptr, 0) > 0) ? 2 : 1;
 		return state == 2;
 	}
 
@@ -282,6 +295,14 @@ namespace
 
 	// --- paths of the whole document (to detect changes that cannot be seen) ---
 
+	// What identifies a link in the snapshot: its kind and its path or text. A change of kind
+	// ("__link[" turned into "__copy[") is a change too: the hidden text would then do
+	// something else when clicked.
+	std::string LinkKey(Links::Kind kind, const std::string& pathOrText)
+	{
+		return std::string(kind == Links::Kind::Copy ? "c:" : "l:") + pathOrText;
+	}
+
 	std::vector<std::string> PathList(HWND h)
 	{
 		std::vector<std::string> r;
@@ -289,7 +310,7 @@ namespace
 		if (total <= 0)
 			return r;
 		const std::string text = ReadText(h, 0, total);
-		if (text.find("__link[") == std::string::npos)
+		if (!Links::MayContainLinks(text))
 			return r;
 		// Links are on one line: it goes line by line.
 		std::size_t start = 0;
@@ -299,7 +320,7 @@ namespace
 			if (end == std::string::npos)
 				end = text.size();
 			for (const auto& link : Links::Find(text.data() + start, end - start))
-				r.push_back(Links::Trim(text.substr(start + link.openBracket + 1, link.closeBracket - link.openBracket - 1)));
+				r.push_back(LinkKey(link.kind, Links::Trim(text.substr(start + link.openBracket + 1, link.closeBracket - link.openBracket - 1))));
 			start = end + 1;
 		}
 		return r;
@@ -345,6 +366,7 @@ namespace
 		std::multiset<std::string> added = addedInput;
 		ClearExposed(h);
 		std::vector<std::pair<long long, long long>> zones;
+		std::vector<bool> zoneIsCopy;
 		const long long lineCount = Sci(h, SCI_GETLINECOUNT);
 		for (long long l = 0; l < lineCount && !added.empty(); ++l)
 		{
@@ -355,11 +377,12 @@ namespace
 			const std::string text = ReadText(h, start, end);
 			for (const auto& link : Links::Find(text.data(), text.size()))
 			{
-				auto it = added.find(Links::Trim(text.substr(link.openBracket + 1, link.closeBracket - link.openBracket - 1)));
+				auto it = added.find(LinkKey(link.kind, Links::Trim(text.substr(link.openBracket + 1, link.closeBracket - link.openBracket - 1))));
 				if (it == added.end())
 					continue;
 				added.erase(it);
 				zones.emplace_back(start + static_cast<long long>(link.pathStart()), start + static_cast<long long>(link.closeBracket));
+				zoneIsCopy.push_back(link.kind == Links::Kind::Copy);
 			}
 		}
 		if (zones.empty())
@@ -371,11 +394,13 @@ namespace
 		// Persistent warning: an annotation (a line of text under the link; it is not part of the
 		// document). A help tooltip would not do here: it is lost when the focus changes.
 		Sci(h, SCI_ANNOTATIONSETVISIBLE, ANNOTATION_BOXED, 0);
-		for (const auto& z : zones)
+		for (std::size_t zi = 0; zi < zones.size(); ++zi)
 		{
+			const auto& z = zones[zi];
 			const long long line = Sci(h, SCI_LINEFROMPOSITION, static_cast<WPARAM>(z.first));
 			static const char warning[] = "The path of this link was changed without being visible (it is now visible). Ctrl+Z undoes it.";
-			Sci(h, SCI_ANNOTATIONSETTEXT, static_cast<WPARAM>(line), reinterpret_cast<LPARAM>(warning));
+			static const char copyWarning[] = "The text of this copy link was changed without being visible (it is now visible). Ctrl+Z undoes it.";
+			Sci(h, SCI_ANNOTATIONSETTEXT, static_cast<WPARAM>(line), reinterpret_cast<LPARAM>(zoneIsCopy[zi] ? copyWarning : warning));
 			Sci(h, SCI_ANNOTATIONSETSTYLE, static_cast<WPARAM>(line), Links::kStyleVisiblePath);
 		}
 		g_hasAnnotations = true;
@@ -546,7 +571,15 @@ namespace
 			return;  // there is already another tooltip (e.g., from autocompletion)
 		const std::string bytes = PathBytes(line, link);
 		std::string text = bytes;
-		if (bytes.empty())
+		if (link.kind == Links::Kind::Copy)
+		{
+			// The text that a click copies, as it is. Control characters make it not copyable.
+			if (bytes.empty())
+				text = "(empty text: nothing to copy)";
+			else if (!Links::IsCopyable(ToWide(h, bytes)))
+				text += "\n(not copied: the text has control characters)";
+		}
+		else if (bytes.empty())
 			text = "(empty path)";
 		else
 		{
@@ -581,13 +614,47 @@ namespace
 		Log("tooltip: %s", oneLine.c_str());
 	}
 
+	// A short message next to a link ("Copied"): a tooltip that goes away by itself. Any
+	// HideTip (the mouse leaves, a click, a menu) removes it earlier.
+	UINT_PTR g_noticeTimer = 0;
+	HWND g_noticeView = nullptr;
+
+	void StopNoticeTimer()
+	{
+		if (g_noticeTimer != 0)
+		{
+			::KillTimer(nullptr, g_noticeTimer);
+			g_noticeTimer = 0;
+		}
+	}
+
 	void HideTip(HWND h)
 	{
+		StopNoticeTimer();
 		if (g_tipIsOurs)
 		{
 			Sci(h, SCI_CALLTIPCANCEL);
 			g_tipIsOurs = false;
 		}
+	}
+
+	VOID CALLBACK NoticeExpired(HWND, UINT, UINT_PTR, DWORD)
+	{
+		StopNoticeTimer();
+		if (g_noticeView != nullptr)
+			HideTip(g_noticeView);
+	}
+
+	void ShowNotice(HWND h, long long pos, const char* text)
+	{
+		HideTip(h);
+		if (Sci(h, SCI_CALLTIPACTIVE) != 0)
+			Sci(h, SCI_CALLTIPCANCEL);  // someone else's tooltip: ours replaces it
+		Sci(h, SCI_CALLTIPSHOW, static_cast<WPARAM>(pos), reinterpret_cast<LPARAM>(text));
+		g_tipIsOurs = true;
+		g_noticeView = h;
+		g_noticeTimer = ::SetTimer(nullptr, 0, 1500, NoticeExpired);
+		Log("notice: %s", text);
 	}
 
 	// --- open (a click never runs anything) ---
@@ -699,6 +766,165 @@ namespace
 			Log("open: containing folder of %ls: the folder does not exist either, nothing done", path.c_str());
 	}
 
+	// --- copy: the text of a "__copy[]" goes to the clipboard ---
+
+	bool SetClipboardText(const std::wstring& text)
+	{
+		// Another program may have the clipboard open for a moment: a few short retries.
+		for (int attempt = 0; attempt < 10; ++attempt)
+		{
+			if (::OpenClipboard(g_npp._nppHandle))
+			{
+				bool ok = false;
+				::EmptyClipboard();
+				const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
+				HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, bytes);
+				if (memory != nullptr)
+				{
+					void* p = ::GlobalLock(memory);
+					if (p != nullptr)
+					{
+						std::memcpy(p, text.c_str(), bytes);
+						::GlobalUnlock(memory);
+						ok = ::SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
+					}
+					if (!ok)
+						::GlobalFree(memory);  // when SetClipboardData works, the clipboard owns it
+				}
+				::CloseClipboard();
+				return ok;
+			}
+			::Sleep(20);
+		}
+		return false;
+	}
+
+	// The click (or the menu's Copy) on a copy link. Only the text goes to the clipboard: nothing
+	// is run, nothing is typed anywhere. `noticePos` is where the confirmation is shown.
+	void CopyText(HWND h, const std::string& bytes, long long noticePos)
+	{
+		const std::wstring text = ToWide(h, bytes);
+		if (!Links::IsCopyable(text))
+		{
+			Log("copy: nothing done, the text is empty or has control characters");
+			ShowNotice(h, noticePos, "Nothing copied: the text is empty or has control characters");
+			return;
+		}
+		Log("copy: %s", bytes.c_str());
+		const bool ok = NoShell() || SetClipboardText(text);
+		if (!ok)
+			Log("copy: the clipboard could not be written");
+		ShowNotice(h, noticePos, ok ? "Copied" : "Could not copy: the clipboard is busy");
+	}
+
+	// --- terminal: "Open PowerShell here" ---
+
+	// ⛔ NOTHING of the document goes into a command line. The command lines below are fixed
+	// text. The folder (which comes from the document) is only the working directory of the new
+	// process, a value that Windows never parses as a command. The programs are started by their
+	// full path, built from system folders, so that nothing is looked up in the working
+	// directory or in PATH.
+
+	// Starts `exe` (full path) with a fixed command line, in `folder`. True if the process started.
+	bool StartProcess(const std::wstring& exe, const wchar_t* fixedArguments, const std::wstring& folder, DWORD flags)
+	{
+		std::wstring commandLine = L"\"" + exe + L"\" " + fixedArguments;
+		STARTUPINFOW startup = {};
+		startup.cb = sizeof(startup);
+		PROCESS_INFORMATION info = {};
+		if (!::CreateProcessW(exe.c_str(), &commandLine[0], nullptr, nullptr, FALSE, flags, nullptr, folder.c_str(), &startup, &info))
+			return false;
+		::CloseHandle(info.hThread);
+		::CloseHandle(info.hProcess);
+		return true;
+	}
+
+	// Windows Terminal's launcher (an alias that exists when the app is installed), or empty.
+	std::wstring WindowsTerminalPath()
+	{
+		wchar_t dir[MAX_PATH] = {};
+		if (FAILED(::SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, dir)))
+			return std::wstring();
+		const std::wstring path = std::wstring(dir) + L"\\Microsoft\\WindowsApps\\wt.exe";
+		return ::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES ? path : std::wstring();
+	}
+
+	std::wstring WindowsPowerShellPath()
+	{
+		wchar_t dir[MAX_PATH] = {};
+		const UINT n = ::GetSystemDirectoryW(dir, MAX_PATH);
+		if (n == 0 || n >= MAX_PATH)
+			return std::wstring();
+		return std::wstring(dir) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+	}
+
+	// Windows Terminal and, if it is not there or does not start, a plain PowerShell window.
+	// In Windows Terminal, "-d ." means "the working directory of this process" (the folder), and
+	// the command line asks for Windows PowerShell by its full path: without it Windows Terminal
+	// would open its default profile, which may not be PowerShell; and a bare "powershell.exe"
+	// could be found in the folder itself, so the full path of the system's one is given.
+	bool StartTerminal(const std::wstring& folder)
+	{
+		const std::wstring powershell = WindowsPowerShellPath();
+		const std::wstring terminal = NoWindowsTerminal() ? std::wstring() : WindowsTerminalPath();
+		if (!terminal.empty() && !powershell.empty())
+		{
+			const std::wstring arguments = L"-d . \"" + powershell + L"\" -NoLogo";
+			if (StartProcess(terminal, arguments.c_str(), folder, 0))
+			{
+				Log("terminal: started Windows Terminal");
+				return true;
+			}
+		}
+		if (!powershell.empty() && StartProcess(powershell, L"-NoLogo", folder, CREATE_NEW_CONSOLE))
+		{
+			Log("terminal: started Windows PowerShell");
+			return true;
+		}
+		Log("terminal: no terminal could be started");
+		return false;
+	}
+
+	// The folder for a path link that exists: the folder itself, or the one that contains the file.
+	// Empty if there is none.
+	std::wstring TerminalFolderFor(const std::wstring& path)
+	{
+		if (!Links::IsAbsolutePath(path))
+			return std::wstring();
+		const Existence ex = CheckExists(path, 1000);
+		if (ex.state != State::Exists)
+			return std::wstring();
+		const std::wstring folder = Links::TerminalDirectory(path, ex.folder);
+		if (folder.empty())
+			return std::wstring();
+		if (!ex.folder)
+		{
+			const Existence parent = CheckExists(folder, 1000);
+			if (parent.state != State::Exists || !parent.folder)
+				return std::wstring();
+		}
+		return folder;
+	}
+
+	void OpenTerminalHere(const std::wstring& target)
+	{
+		// Only a path (never a web address or a rejected scheme) that exists.
+		if (Links::ClassifyTarget(target) != Links::TargetKind::Path)
+		{
+			Log("terminal: not a path, nothing done: %ls", target.c_str());
+			return;
+		}
+		const std::wstring folder = TerminalFolderFor(target);
+		if (folder.empty())
+		{
+			Log("terminal: no folder to open for %ls, nothing done", target.c_str());
+			return;
+		}
+		Log("terminal: in %ls", folder.c_str());
+		if (!NoShell())
+			StartTerminal(folder);
+	}
+
 	// Opens what a link says. ⛔ Only http and https addresses are opened (in the browser) and
 	// paths under the usual rules; any other scheme is not opened.
 	void OpenTarget(HWND h, const std::wstring& text)
@@ -732,7 +958,10 @@ namespace
 			return;
 		}
 		HideTip(h);
-		OpenTarget(h, ToWide(h, PathBytes(line, link)));
+		if (link.kind == Links::Kind::Copy)
+			CopyText(h, PathBytes(line, link), line.start + static_cast<long long>(link.start));
+		else
+			OpenTarget(h, ToWide(h, PathBytes(line, link)));
 	}
 
 	// === right-click menu ===
@@ -743,11 +972,11 @@ namespace
 		bool active = false;
 		LineWithLinks line;
 		Links::Link link;
-		std::wstring target;             // path or address, as written
+		std::wstring target;             // path or address (or the text to copy), as written
 		Links::TargetKind kind = Links::TargetKind::Path;
 	};
 
-	enum MenuId { kMenuOpen = 1, kMenuFolder, kMenuDisable, kMenuEnable };
+	enum MenuId { kMenuOpen = 1, kMenuFolder, kMenuDisable, kMenuEnable, kMenuTerminal, kMenuCopy };
 
 	struct Option
 	{
@@ -788,7 +1017,8 @@ namespace
 		if (!found)
 			return false;
 		r.target = ToWide(h, PathBytes(r.line, r.link));
-		r.kind = Links::ClassifyTarget(r.target);
+		// A copy link's text is not a path or an address: it is not classified.
+		r.kind = r.link.kind == Links::Kind::Copy ? Links::TargetKind::Path : Links::ClassifyTarget(r.target);
 		return true;
 	}
 
@@ -802,7 +1032,14 @@ namespace
 			o.push_back({kMenuEnable, L"Enable link", editable});
 			return o;
 		}
+		if (m.link.kind == Links::Kind::Copy)
+		{
+			o.push_back({kMenuCopy, L"Copy", Links::IsCopyable(m.target)});
+			o.push_back({kMenuDisable, L"Disable link", editable});
+			return o;
+		}
 		bool canOpen = false;
+		bool canTerminal = false;  // only for a path that exists (the folder itself or the file's folder)
 		switch (m.kind)
 		{
 		case Links::TargetKind::Web:
@@ -811,12 +1048,18 @@ namespace
 		case Links::TargetKind::Rejected:
 			break;
 		case Links::TargetKind::Path:
-			canOpen = Links::IsAbsolutePath(m.target) && CheckExists(m.target, 300).state != State::Missing;
+		{
+			const bool absolute = Links::IsAbsolutePath(m.target);
+			const State state = absolute ? CheckExists(m.target, 300).state : State::Missing;
+			canOpen = absolute && state != State::Missing;
+			canTerminal = absolute && state == State::Exists;
 			break;
+		}
 		}
 		o.push_back({kMenuOpen, L"Open", canOpen});
 		if (m.kind == Links::TargetKind::Path)
 			o.push_back({kMenuFolder, L"Open containing folder", Links::IsAbsolutePath(m.target)});
+		o.push_back({kMenuTerminal, L"Open PowerShell here", canTerminal});
 		o.push_back({kMenuDisable, L"Disable link", editable});
 		return o;
 	}
@@ -828,8 +1071,10 @@ namespace
 		if (Sci(h, SCI_GETREADONLY) != 0)
 			return;
 		const long long pos = m.line.start + static_cast<long long>(m.link.start);
-		const std::string now = ReadText(h, pos, pos + (enable ? 6 : 7));
-		if (enable ? now != "_link[" : now != "__link[")
+		const char* tag = m.link.kind == Links::Kind::Copy ? "copy[" : "link[";
+		const std::string expected = std::string(enable ? "_" : "__") + tag;
+		const std::string now = ReadText(h, pos, pos + static_cast<long long>(expected.size()));
+		if (now != expected)
 		{
 			Log("menu: the text is no longer the expected one, nothing changed");
 			return;
@@ -862,6 +1107,12 @@ namespace
 			break;
 		case kMenuFolder:
 			OpenContainingFolder(h, m.target);
+			break;
+		case kMenuTerminal:
+			OpenTerminalHere(m.target);
+			break;
+		case kMenuCopy:
+			CopyText(h, PathBytes(m.line, m.link), m.line.start + static_cast<long long>(m.link.start));
 			break;
 		case kMenuDisable:
 			ToggleUnderscore(h, m, false);
@@ -934,7 +1185,7 @@ namespace
 		{
 			// The document may have changed while the menu was open: the link is looked up again.
 			MenuLink again;
-			if (FindMenuLink(h, pos, again) && again.active == m.active && again.target == m.target)
+			if (FindMenuLink(h, pos, again) && again.active == m.active && again.link.kind == m.link.kind && again.target == m.target)
 				RunOption(h, chosen, again);
 			else
 				Log("menu: the link changed while the menu was open, nothing done");
@@ -996,8 +1247,9 @@ namespace LinksUI
 			LinkClicked(h, *static_cast<const long long*>(ci->info), 0);
 			return TRUE;
 		}
-		// 2 = log the menu options of that link; 11..14 = choose that option (Open, Folder, Disable, Enable)
-		if ((ci->internalMsg == 2 || (ci->internalMsg >= 11 && ci->internalMsg <= 14)) && idx >= 0 && g_views[idx].applied)
+		// 2 = log the menu options of that link; 11..16 = choose that option (Open, Folder,
+		// Disable, Enable, PowerShell here, Copy)
+		if ((ci->internalMsg == 2 || (ci->internalMsg >= 11 && ci->internalMsg <= 16)) && idx >= 0 && g_views[idx].applied)
 		{
 			MenuLink m;
 			if (!FindMenuLink(h, *static_cast<const long long*>(ci->info), m))
@@ -1026,6 +1278,7 @@ namespace LinksUI
 			CheckBothViews();
 			break;
 		case NPPN_SHUTDOWN:
+			StopNoticeTimer();
 			UninstallMenu();
 			break;
 		case NPPN_BUFFERACTIVATED:

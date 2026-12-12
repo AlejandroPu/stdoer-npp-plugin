@@ -1,6 +1,7 @@
 // Stdoer — Notepad++ plugin for the .stdoer language
-// 0.6.0: besides the menu, the external lexer "stdoer" (see StdoerLexer.cxx, Braces.h and
-// Links.h) and the handling of links in the window, with their right-click menu (LinksUI.cpp).
+// 0.7.0: besides the menu, the external lexer "stdoer" (see StdoerLexer.cxx, Braces.h and
+// Links.h) and the handling of links in the window (LinksUI.cpp): __link[] and __copy[],
+// with their right-click menu (including "Open PowerShell here").
 //
 // The interface headers in third_party/plugintemplate are third-party
 // (GPL v2+, see third_party/ORIGIN.md). This file is our own.
@@ -12,7 +13,7 @@
 namespace
 {
 	const wchar_t kName[]    = L"Stdoer";
-	const wchar_t kVersion[] = L"0.6.0";
+	const wchar_t kVersion[] = L"0.7.0";
 
 	NppData  g_npp;
 	FuncItem g_menu[1];

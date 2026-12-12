@@ -1,4 +1,5 @@
-# Test of the click and the tooltip of the __link[path] links in the portable Notepad++.
+# Test of the click and the tooltip of the __link[path] and __copy[text] links in the portable
+# Notepad++.
 #
 # Usage (from the stdoer folder):   .\tests\test-link-clicks.ps1
 #
@@ -8,7 +9,8 @@
 # plugin does NOT call Windows (it opens no programs or Explorer): it only logs what it would
 # have opened. What it does open for real is "in Notepad++" (tabs).
 # It also measures how long a click takes on a network path that does not respond (it must
-# stay bounded).
+# stay bounded). For the copy links the clipboard is NOT touched here (the plugin only logs what it
+# would copy); the real clipboard is tested by test-copy.ps1.
 
 $ErrorActionPreference = 'Stop'
 $script:Root = Split-Path -Parent $PSScriptRoot
@@ -34,6 +36,11 @@ $lines = @(
     "    in region: __link[$obj\text.txt]",
     "}",
     "empty path: __link[]",
+    "copy: __copy[claude --resume 0000-demo-session]",
+    "copy disabled: _copy[claude --resume 0000-demo-session]",
+    "copy empty: __copy[]",
+    "copy control character: __copy[a`tb]",
+    "copy with brackets: __copy[echo [1] and [2]]",
     ""
 )
 [IO.File]::WriteAllText($doc, ($lines -join "`n"), (New-Object Text.UTF8Encoding $false))
@@ -72,8 +79,8 @@ function Click([int]$x, [int]$y, [int]$keys = 0) {
     [void][NppT]::SendMessage($script:VNpp, 0x0202, [IntPtr]$keys, $lp)            # WM_LBUTTONUP
 }
 # Click on "link[" of the line (on the 'l', not on the "__").
-function ClickOnLine([int]$line, [int]$keys = 0) {
-    $p = PointOf (PosOf $line 'link[' 1)
+function ClickOnLine([int]$line, [int]$keys = 0, [string]$tag = 'link[') {
+    $p = PointOf (PosOf $line $tag 1)
     Click ($p[0] + 2) ($p[1] + 4) $keys
 }
 function Wait-Log([int]$before, [string]$pattern, [int]$ms = 4000) {
@@ -131,6 +138,48 @@ ClickOnLine 13                                         # empty-path link
 Start-Sleep -Milliseconds 700
 Verdict 'click on an empty-path link -> nothing' (((@(LogLines)[$before..9999]) | Where-Object { $_ -match 'open: (in Notepad|with Windows|folder|containing folder)' }).Count -eq 0)
 
+# ---------- copy links: a click copies the text (here: it only logs it), and says so ----------
+Write-Host '--- copy links'
+$dd = Npp-Documents | Where-Object { $_.Path -eq $doc }; Npp-Activate $dd.Index
+$copyRegex = 'copy: '
+function CopyLog([int]$before) { @(@(LogLines)[$before..9999] | Where-Object { $_ -match '^(copy|notice|open):' }) }
+$before = (LogLines).Count
+ClickOnLine 14 0 'copy['
+$r = Wait-Log $before 'notice: Copied' 2500
+Verdict 'click on copy[]: logs the text and shows "Copied"' (($r -ne $null) -and ((CopyLog $before) -contains 'copy: claude --resume 0000-demo-session')) ((CopyLog $before) -join ' | ')
+Verdict '   the confirmation is visible (a tip is showing)' ((Sci 2202) -eq 1)         # SCI_CALLTIPACTIVE
+Verdict '   nothing was opened' ((@(CopyLog $before) | Where-Object { $_ -like 'open:*' }).Count -eq 0)
+Start-Sleep -Milliseconds 2500
+Verdict '   and it goes away by itself' ((Sci 2202) -eq 0)
+
+foreach ($c in @(
+        @{ n = 'Shift + click on copy[] (selecting)'; l = 14; keys = 4; tag = 'copy[' },
+        @{ n = 'click on a disabled copy link (_copy[)'; l = 15; keys = 0; tag = 'copy[' })) {
+    $before = (LogLines).Count
+    ClickOnLine $c.l $c.keys $c.tag
+    Start-Sleep -Milliseconds 800
+    Verdict "$($c.n): nothing is copied" ((@(CopyLog $before) | Where-Object { $_ -like 'copy:*' }).Count -eq 0) ((CopyLog $before) -join ' | ')
+}
+$before = (LogLines).Count
+$p = PointOf (PosOf 14 '__copy[' 0)
+Click ($p[0] + 2) ($p[1] + 4)                          # on the "__": not the clickable zone
+Start-Sleep -Milliseconds 800
+Verdict 'click on the "__" of a copy link: nothing is copied' ((@(CopyLog $before) | Where-Object { $_ -like 'copy:*' }).Count -eq 0)
+
+$before = (LogLines).Count
+ClickOnLine 16 0 'copy['
+$r = Wait-Log $before 'copy: nothing done' 2500
+Verdict 'click on an empty copy link: nothing copied, and it says so' (($r -ne $null) -and (@(CopyLog $before) -contains 'notice: Nothing copied: the text is empty or has control characters')) ((CopyLog $before) -join ' | ')
+$before = (LogLines).Count
+ClickOnLine 17 0 'copy['
+$r = Wait-Log $before 'copy: nothing done' 2500
+Verdict 'click on a copy link with a tab inside: nothing copied, and it says so' (($r -ne $null) -and ((@(CopyLog $before) | Where-Object { $_ -match '^copy: a' }).Count -eq 0)) ((CopyLog $before) -join ' | ')
+$before = (LogLines).Count
+ClickOnLine 18 0 'copy['
+$r = Wait-Log $before 'notice: Copied' 2500
+Verdict 'click on a copy link with brackets in the text: the whole text' (($r -ne $null) -and ((CopyLog $before) -contains 'copy: echo [1] and [2]')) ((CopyLog $before) -join ' | ')
+Start-Sleep -Milliseconds 1800
+
 # ---------- network path that does not respond: the click must not freeze ----------
 $before = (LogLines).Count
 $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -166,6 +215,13 @@ $timer = [Diagnostics.Stopwatch]::StartNew()
 $r = Tooltip 9
 Verdict 'tooltip on a network path that does not respond: says there was no response' ($r -match 'no response') $r
 Verdict 'Notepad++ keeps responding after the slow tooltip' ((Sci 2006) -gt 0)
+# copy links: the tooltip is the text itself
+$r = Tooltip 14 '__copy['
+Verdict 'tooltip on a copy link: shows the text to copy' ($r -match 'tooltip: claude --resume 0000-demo-session$') $r
+$r = Tooltip 16 '__copy['
+Verdict 'tooltip on an empty copy link: says there is nothing to copy' ($r -match 'empty text') $r
+$r = Tooltip 17 '__copy['
+Verdict 'tooltip on a copy link with a tab: says it is not copied' ($r -match 'not copied') $r
 # outside a link there is no tooltip
 $before = (LogLines).Count
 [void][NppT]::MessageToPlugin($script:HNpp, 'Stdoer.dll', 1, (PosOf 0 'text:' 0))

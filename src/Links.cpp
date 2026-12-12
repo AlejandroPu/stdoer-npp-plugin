@@ -11,8 +11,40 @@ namespace Links
 {
 	namespace
 	{
-		constexpr char kPrefix[] = "__link[";
-		constexpr std::size_t kPrefixLength = sizeof(kPrefix) - 1;
+		// "__link[" and "__copy[" have the same length: the two "_", the 4 letters and the "[".
+		constexpr std::size_t kPrefixLength = 7;
+		constexpr std::size_t kTagLength = 5;  // "link[" or "copy["
+
+		// Is there a "link[" or "copy[" at `p` (at least kTagLength bytes available)?
+		bool TagAt(const char* p, Kind& kind)
+		{
+			if (std::memcmp(p, "link[", kTagLength) == 0)
+			{
+				kind = Kind::Link;
+				return true;
+			}
+			if (std::memcmp(p, "copy[", kTagLength) == 0)
+			{
+				kind = Kind::Copy;
+				return true;
+			}
+			return false;
+		}
+
+		// Index of the "]" that balances the "[" at `openBracket`, or `length` if there is none.
+		std::size_t BalancedClose(const char* text, std::size_t length, std::size_t openBracket)
+		{
+			int depth = 1;
+			std::size_t k = openBracket + 1;
+			for (; k < length; ++k)
+			{
+				if (text[k] == '[')
+					++depth;
+				else if (text[k] == ']' && --depth == 0)
+					break;
+			}
+			return k;
+		}
 
 		std::atomic<long long> g_revealedStart{-1};
 		std::atomic<long long> g_revealedEnd{-1};
@@ -64,7 +96,8 @@ namespace Links
 			const std::size_t i = static_cast<std::size_t>(found - text);
 			if (i + kPrefixLength > length)
 				break;
-			const bool starts = std::memcmp(text + i, kPrefix, kPrefixLength) == 0;
+			Kind kind = Kind::Link;
+			const bool starts = text[i + 1] == '_' && TagAt(text + i + 2, kind);
 			const bool preceded = i > 0 && text[i - 1] == '_';
 			if (!starts || preceded)
 			{
@@ -73,18 +106,11 @@ namespace Links
 			}
 			// The "]" that balances the brackets.
 			const std::size_t openBracket = i + kPrefixLength - 1;
-			int depth = 1;
-			std::size_t k = openBracket + 1;
-			for (; k < length; ++k)
-			{
-				if (text[k] == '[')
-					++depth;
-				else if (text[k] == ']' && --depth == 0)
-					break;
-			}
+			const std::size_t k = BalancedClose(text, length, openBracket);
 			if (k < length)
 			{
 				Link link;
+				link.kind = kind;
 				link.start = i;
 				link.openBracket = openBracket;
 				link.closeBracket = k;
@@ -99,8 +125,7 @@ namespace Links
 
 	std::vector<Link> FindDisabled(const char* text, std::size_t length)
 	{
-		static const char disabledPrefix[] = "_link[";
-		constexpr std::size_t n = sizeof(disabledPrefix) - 1;
+		constexpr std::size_t n = kPrefixLength - 1;  // "_link[" / "_copy["
 		std::vector<Link> r;
 		std::size_t from = 0;
 		while (from + n <= length)
@@ -117,24 +142,18 @@ namespace Links
 				const unsigned char p = static_cast<unsigned char>(text[i - 1]);
 				wordBefore = p == '_' || p >= 0x80 || (p >= '0' && p <= '9') || ((p | 0x20) >= 'a' && (p | 0x20) <= 'z');
 			}
-			if (wordBefore || std::memcmp(text + i, disabledPrefix, n) != 0)
+			Kind kind = Kind::Link;
+			if (wordBefore || !TagAt(text + i + 1, kind))
 			{
 				from = i + 1;
 				continue;
 			}
 			const std::size_t openBracket = i + n - 1;
-			int depth = 1;
-			std::size_t k = openBracket + 1;
-			for (; k < length; ++k)
-			{
-				if (text[k] == '[')
-					++depth;
-				else if (text[k] == ']' && --depth == 0)
-					break;
-			}
+			const std::size_t k = BalancedClose(text, length, openBracket);
 			if (k < length)
 			{
 				Link link;
+				link.kind = kind;
 				link.start = i;
 				link.openBracket = openBracket;
 				link.closeBracket = k;
@@ -145,6 +164,11 @@ namespace Links
 				from = i + 1;
 		}
 		return r;
+	}
+
+	bool MayContainLinks(const std::string& text)
+	{
+		return text.find("__link[") != std::string::npos || text.find("__copy[") != std::string::npos;
 	}
 
 	bool PathTouched(const Link& link, long long base, long long selStart, long long selEnd)
@@ -246,6 +270,47 @@ namespace Links
 		if (path.size() >= 3 && std::iswalpha(path[0]) && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/'))
 			return true;
 		return path.size() >= 3 && path[0] == L'\\' && path[1] == L'\\' && path[2] != L'\\' && path[2] != L'?';
+	}
+
+	bool IsCopyable(const std::wstring& text)
+	{
+		if (text.empty())
+			return false;
+		for (std::size_t i = 0; i < text.size(); ++i)
+		{
+			const wchar_t c = text[i];
+			if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029)
+				return false;
+			// Invisible text-direction controls: they change the order in which the text is shown
+			// (so the tooltip could show something other than what a terminal receives).
+			if (c == 0x061C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069))
+				return false;
+			// Invisible characters that carry no visible text: zero-width space, word joiner,
+			// byte-order mark, and the "tag" characters U+E0000-E007F (a surrogate pair), which
+			// some programs read as hidden text. (Zero-width joiners stay: emoji and several
+			// scripts need them.)
+			if (c == 0x200B || c == 0x2060 || c == 0xFEFF)
+				return false;
+			if (c == 0xDB40 && i + 1 < text.size() && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDC7F)
+				return false;
+		}
+		return true;
+	}
+
+	std::wstring TerminalDirectory(const std::wstring& path, bool isFolder)
+	{
+		if (!IsAbsolutePath(path))
+			return std::wstring();
+		std::wstring p = path;
+		std::replace(p.begin(), p.end(), L'/', L'\\');
+		if (isFolder)
+			return p;
+		const std::size_t slash = p.find_last_of(L'\\');
+		if (slash == std::wstring::npos)
+			return std::wstring();
+		if (slash == 2 && p[1] == L':')
+			return p.substr(0, 3);  // "C:\file.txt" -> "C:\" (not "C:", which is "the current folder of C:")
+		return p.substr(0, slash);
 	}
 
 	std::string Trim(const std::string& path)

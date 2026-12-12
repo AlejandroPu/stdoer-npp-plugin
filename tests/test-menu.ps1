@@ -5,7 +5,13 @@
 #   - Outside a link (text, after the end of the link, after the end of the line, "my_link[0]",
 #     "___link[x]", another .txt tab): Notepad++'s NORMAL menu (it carries "Cut").
 #   - Each option does what it says (the plugin's log is read, with STDOER_NO_SHELL: nothing is
-#     really opened); Enable / Disable change ONE "_" and are undone with a SINGLE Undo.
+#     really opened, no terminal is started and the clipboard is not touched); Enable / Disable
+#     change ONE "_" and are undone with a SINGLE Undo.
+#   - "Open PowerShell here": the folder it would start in (the folder itself, or the one that
+#     contains the file), including a folder whose name has ; & [ ] (it is only a directory,
+#     never part of a command line); grayed out on web addresses, broken and relative paths.
+#   - "__copy[...]" links: Copy / Disable link, Enable link on a disabled one, Copy grayed out on
+#     an empty text or one with a control character.
 #   - A cancelled menu changes nothing; read-only; menu from the keyboard.
 #
 # Usage (from the stdoer folder):   .\tests\test-menu.ps1
@@ -19,6 +25,10 @@ if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory $work | Out-Null
 $obj = Join-Path $Root 'tests\targets'
 $docS = Join-Path $work 'menu.stdoer'; $docT = Join-Path $work 'other.txt'; $log = Join-Path $work 'menu.log'
+# a folder (and a file in it) whose name has characters that mean something to a command line
+$weird = Join-Path $work 'weird;name & [1] $(x)'
+New-Item -ItemType Directory $weird | Out-Null
+[IO.File]::WriteAllText((Join-Path $weird 'note.txt'), "made up`n", (New-Object Text.UTF8Encoding $false))
 $lines = @(
     'plain text here',
     "__link[$obj\text.txt] end",
@@ -34,7 +44,13 @@ $lines = @(
     '{',
     "    __link[$obj\text.txt]",
     '}',
-    'zz'
+    'zz',
+    '__copy[claude --resume 0000-demo-session]',
+    '_copy[claude --resume 0000-demo-session] switched off',
+    '__copy[]',
+    "__copy[a`tb]",
+    "__link[$weird]",
+    "__link[$weird\note.txt]"
 )
 $original = ($lines -join "`n") + "`n"
 [IO.File]::WriteAllText($docS, $original, (New-Object Text.UTF8Encoding $false))
@@ -65,18 +81,23 @@ Npp-Activate $iS; Start-Sleep -Milliseconds 600
 [void](Sci 4003 0 -1)
 Verdict 'the document is as it was (start)' ((DocText) -eq $original)
 
-$A3 = 'Open | Open containing folder | Disable link'
+$A4 = 'Open | Open containing folder | Open PowerShell here | Disable link'
 Write-Host '--- options according to the link'
 $cases = @(
-    @{ n = 'link to a text file';                  l = 1;  k = 2; e = $A3 },
-    @{ n = 'link to a folder';                     l = 2;  k = 2; e = $A3 },
-    @{ n = 'link to an .exe (Open shows its folder)'; l = 3; k = 2; e = $A3 },
-    @{ n = 'broken link (does not exist)';         l = 4;  k = 2; e = 'Open (grayed) | Open containing folder | Disable link' },
+    @{ n = 'link to a text file';                  l = 1;  k = 2; e = $A4 },
+    @{ n = 'link to a folder';                     l = 2;  k = 2; e = $A4 },
+    @{ n = 'link to an .exe (Open shows its folder)'; l = 3; k = 2; e = $A4 },
+    @{ n = 'broken link (does not exist)';         l = 4;  k = 2; e = 'Open (grayed) | Open containing folder | Open PowerShell here (grayed) | Disable link' },
     @{ n = 'disabled link (_link[)';               l = 5;  k = 1; e = 'Enable link' },
-    @{ n = 'https web address';                    l = 6;  k = 2; e = 'Open | Disable link' },
-    @{ n = 'rejected scheme (javascript:)';        l = 7;  k = 2; e = 'Open (grayed) | Disable link' },
-    @{ n = 'relative path';                        l = 8;  k = 2; e = 'Open (grayed) | Open containing folder (grayed) | Disable link' },
-    @{ n = 'link inside a { } region';             l = 12; k = 6; e = $A3 }
+    @{ n = 'https web address';                    l = 6;  k = 2; e = 'Open | Open PowerShell here (grayed) | Disable link' },
+    @{ n = 'rejected scheme (javascript:)';        l = 7;  k = 2; e = 'Open (grayed) | Open PowerShell here (grayed) | Disable link' },
+    @{ n = 'relative path';                        l = 8;  k = 2; e = 'Open (grayed) | Open containing folder (grayed) | Open PowerShell here (grayed) | Disable link' },
+    @{ n = 'link inside a { } region';             l = 12; k = 6; e = $A4 },
+    @{ n = 'link to a folder whose name has ; & [ ] $'; l = 19; k = 2; e = $A4 },
+    @{ n = 'copy link';                            l = 15; k = 2; e = 'Copy | Disable link' },
+    @{ n = 'disabled copy link (_copy[)';          l = 16; k = 2; e = 'Enable link' },
+    @{ n = 'copy link with an empty text';         l = 17; k = 2; e = 'Copy (grayed) | Disable link' },
+    @{ n = 'copy link with a control character (tab)'; l = 18; k = 2; e = 'Copy (grayed) | Disable link' }
 )
 foreach ($c in $cases) {
     $actual = Summary (Npp-ContextMenu ((LineStart $c.l) + $c.k))
@@ -87,9 +108,9 @@ Write-Host '--- any point of the link (line 1) opens the link menu; outside it, 
 $t = DocText
 $line1 = $lines[1]; $closing = $line1.IndexOf(']')
 foreach ($k in 0, 1, 2, 6) {
-    Verdict "on character $k of the link (`"$($line1.Substring($k, 1))`")" ((Summary (Npp-ContextMenu ((LineStart 1) + $k))) -eq $A3)
+    Verdict "on character $k of the link (`"$($line1.Substring($k, 1))`")" ((Summary (Npp-ContextMenu ((LineStart 1) + $k))) -eq $A4)
 }
-Verdict 'on the closing "]"' ((Summary (Npp-ContextMenu ((LineStart 1) + $closing))) -eq $A3)
+Verdict 'on the closing "]"' ((Summary (Npp-ContextMenu ((LineStart 1) + $closing))) -eq $A4)
 Verdict 'right after the "]" (the space): normal menu' ((Summary (Npp-ContextMenu ((LineStart 1) + $closing + 1))) -eq 'NORMAL')
 Verdict 'on the text after it ("end"): normal menu' ((Summary (Npp-ContextMenu ((LineStart 1) + $closing + 3))) -eq 'NORMAL')
 Verdict 'in the empty space right of the end of the line: normal menu' ((Summary (Npp-ContextMenu ((LineStart 1) + $line1.Length) 120 3)) -eq 'NORMAL')
@@ -109,7 +130,7 @@ function Choose([int]$line, [int]$k, [int]$n) {
     $r = Npp-ContextMenu ((LineStart $line) + $k) -Choose -Down $n
     Start-Sleep -Milliseconds 700
     $new = @(LogLines)[$before..99999] | Where-Object { $_ }
-    return [pscustomobject]@{ Items = (Summary $r); Log = ($new -join ' | ') }
+    return [pscustomobject]@{ Items = (Summary $r); Log = ($new -join ' | '); Lines = @($new) }
 }
 
 # Open
@@ -138,12 +159,63 @@ foreach ($c in @(@(4, 11, 'Open on a broken link'), @(7, 11, 'Open on a rejected
     Verdict "$($c[2]): not available, nothing is done" (($new -match 'is not available') -and ($new -notmatch 'open:')) $new
 }
 
+# Open PowerShell here (STDOER_NO_SHELL: the plugin only logs the folder it WOULD start in)
+Write-Host '--- Open PowerShell here: which folder (nothing is really started)'
+$targets = Join-Path $Root 'tests\targets'
+# the "terminal:" lines of what Choose did (there must be exactly one, and it must be this folder)
+function TerminalLines($r) { @($r.Lines | Where-Object { $_ -like 'terminal:*' }) }
+$r = Choose 1 2 3
+Verdict 'PowerShell here on a file: the folder that contains it' (((TerminalLines $r) -join '|') -eq "terminal: in $targets") $r.Log
+$r = Choose 2 2 3
+Verdict 'PowerShell here on a folder: that folder' (((TerminalLines $r) -join '|') -eq "terminal: in $targets\folder") $r.Log
+$r = Choose 3 2 3
+Verdict 'PowerShell here on an .exe: the folder (the .exe is never run)' (((TerminalLines $r) -join '|') -eq "terminal: in $targets") $r.Log
+$r = Choose 19 2 3
+Verdict 'PowerShell here on a folder named with ; & [ ] $( ): exactly that folder' (((TerminalLines $r) -join '|') -eq "terminal: in $weird") $r.Log
+$r = Choose 20 2 3
+Verdict 'PowerShell here on a file inside it: exactly that folder' (((TerminalLines $r) -join '|') -eq "terminal: in $weird") $r.Log
+foreach ($c in @(@(4, 'a broken path'), @(6, 'a web address'), @(7, 'a rejected scheme'), @(8, 'a relative path'))) {
+    $before = @(LogLines).Count
+    [void][NppT]::MessageToPlugin($script:HNpp, 'Stdoer.dll', 15, [int64]((LineStart $c[0]) + 3))
+    Start-Sleep -Milliseconds 500
+    $new = (@(LogLines)[$before..99999] | Where-Object { $_ }) -join ' | '
+    Verdict "PowerShell here on $($c[1]): not available, nothing is done" (($new -match 'is not available') -and ($new -notmatch 'terminal:')) $new
+}
+Verdict 'the menu never offered PowerShell here on a disabled link' ((Summary (Npp-ContextMenu ((LineStart 5) + 2))) -eq 'Enable link')
+
+# __copy[...]: the menu's Copy
+Write-Host '--- copy links: Copy (nothing is really copied: the clipboard is left alone)'
+$r = Choose 15 2 1
+Verdict 'Copy: logs the text and shows "Copied"' (($r.Log -match 'copy: claude --resume 0000-demo-session') -and ($r.Log -match 'notice: Copied')) $r.Log
+foreach ($c in @(@(17, 'an empty text'), @(18, 'a text with a tab'))) {
+    $before = @(LogLines).Count
+    [void][NppT]::MessageToPlugin($script:HNpp, 'Stdoer.dll', 16, [int64]((LineStart $c[0]) + 3))
+    Start-Sleep -Milliseconds 500
+    $new = (@(LogLines)[$before..99999] | Where-Object { $_ }) -join ' | '
+    Verdict "Copy on $($c[1]): not available, nothing is done" (($new -match 'is not available') -and ($new -notmatch 'copy:')) $new
+}
+# Disable / Enable on a copy link: one "_", a single Undo
+Npp-Activate $iS; Start-Sleep -Milliseconds 300
+[void](Sci 2175)
+$before = DocText
+$r = Choose 15 2 2
+$after = DocText
+Verdict 'Disable a copy link: removes exactly ONE "_"' ($after -eq $before.Remove((LineStart 15), 1)) $r.Log
+Verdict '   the disabled copy link''s menu offers "Enable link"' ((Summary (Npp-ContextMenu ((LineStart 15) + 2))) -eq 'Enable link')
+[void](Sci 2176)
+Verdict '   a SINGLE Undo returns the document as it was' ((DocText) -eq $before)
+$before = DocText
+$r = Choose 16 2 1
+Verdict 'Enable a copy link: adds exactly ONE "_" and it is a copy link again' (((DocText) -eq $before.Insert((LineStart 16), '_')) -and ((Summary (Npp-ContextMenu ((LineStart 16) + 2))) -eq 'Copy | Disable link')) $r.Log
+[void](Sci 2176)
+Verdict '   a SINGLE Undo returns the document as it was' ((DocText) -eq $before)
+
 # Disable / Enable: one "_", a single Undo
 Write-Host '--- Disable / Enable'
 Npp-Activate $iS; Start-Sleep -Milliseconds 400
 [void](Sci 2175)                 # SCI_EMPTYUNDOBUFFER: the undo history starts empty
 $before = DocText
-$r = Choose 1 2 3
+$r = Choose 1 2 4
 $after = DocText
 $expected = $before.Remove((LineStart 1), 1)
 Verdict 'Disable link: removes exactly ONE "_" (and nothing else)' ($after -eq $expected) $r.Log
@@ -160,21 +232,21 @@ $before = DocText
 $r = Choose 5 2 1
 $after = DocText
 Verdict 'Enable link: adds exactly ONE "_" (and nothing else)' ($after -eq $before.Insert((LineStart 5), '_')) $r.Log
-Verdict '   the line now starts with "__link[" and the path is hidden again' (($after.Split("`n")[5].StartsWith('__link[')) -and ((Summary (Npp-ContextMenu ((LineStart 5) + 2))) -eq $A3))
+Verdict '   the line now starts with "__link[" and the path is hidden again' (($after.Split("`n")[5].StartsWith('__link[')) -and ((Summary (Npp-ContextMenu ((LineStart 5) + 2))) -eq $A4))
 [void](Sci 2176)
 Verdict '   a SINGLE Undo returns the document as it was' ((DocText) -eq $before)
 Verdict '   and there is nothing more to undo' ((Sci 2174) -eq 0)
 
 # several times in a row, back and forth
 $before = DocText
-foreach ($i in 1..3) { [void](Choose 1 2 3); [void](Choose 1 2 1) }
+foreach ($i in 1..3) { [void](Choose 1 2 4); [void](Choose 1 2 1) }
 Verdict '3 times Disable+Enable in a row: it ends up as at the start' ((DocText) -eq $before)
 foreach ($i in 1..6) { [void](Sci 2176) }
 Verdict '   and 6 Undos (one per action) leave it as at the start' ((DocText) -eq $original)
 
 # web: Disable and Enable an address
 $before = DocText
-[void](Choose 6 2 2)
+[void](Choose 6 2 3)
 Verdict 'Disable a web address: removes one "_"' ((DocText) -eq $before.Remove((LineStart 6), 1))
 [void](Choose 6 2 1)
 Verdict 'and Enable leaves it as it was' ((DocText) -eq $before)
@@ -186,7 +258,7 @@ Verdict 'cancelled menus (5 links): the document does not change' ((DocText) -eq
 
 Write-Host '--- read-only'
 [void](Sci 2171 1)              # SCI_SETREADONLY
-Verdict 'read-only: Disable is grayed out' ((Summary (Npp-ContextMenu ((LineStart 1) + 2))) -eq 'Open | Open containing folder | Disable link (grayed)')
+Verdict 'read-only: Disable is grayed out' ((Summary (Npp-ContextMenu ((LineStart 1) + 2))) -eq 'Open | Open containing folder | Open PowerShell here | Disable link (grayed)')
 Verdict 'read-only: Enable is grayed out' ((Summary (Npp-ContextMenu ((LineStart 5) + 2))) -eq 'Enable link (grayed)')
 $before = DocText
 [void][NppT]::MessageToPlugin($script:HNpp, 'Stdoer.dll', 13, [int64]((LineStart 1) + 3))
@@ -196,7 +268,7 @@ Verdict 'read-only: requesting Disable through the test channel changes nothing'
 
 Write-Host '--- menu from the keyboard (Menu key / Shift+F10)'
 [void](Sci 2025 ((LineStart 1) + 3))   # cursor on the link
-Verdict 'cursor on a link: the link menu appears' ((Summary (Npp-ContextMenu 0 -Keyboard)) -eq $A3)
+Verdict 'cursor on a link: the link menu appears' ((Summary (Npp-ContextMenu 0 -Keyboard)) -eq $A4)
 [void](Sci 2025 ((LineStart 0) + 3))
 Verdict 'cursor outside a link: normal menu' ((Summary (Npp-ContextMenu 0 -Keyboard)) -eq 'NORMAL')
 
