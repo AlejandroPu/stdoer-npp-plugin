@@ -1,12 +1,15 @@
-# SAFETY tests of the hidden text of the links.
+# SAFETY tests of the hidden text of the links (__link[path]) and of the copy links
+# (__copy[text]: its hidden text ends up pasted into a terminal, so it matters just as much).
 #
 # Criterion: no common action may delete or change the hidden path without it being seen. If
 # one fails, the acceptable outcome is that the link ends up visible; never that the text
 # changes behind the user's back.
 #
-# Usage (from the stdoer folder):   .\tests\link-safety.ps1  [-NoClipboard]
+# Usage (from the stdoer folder):   .\tests\link-safety.ps1  [-NoClipboard] [-Kind link|copy]
+#   -Kind link (default) tests "__link[...]"; -Kind copy runs the same sweep on "__copy[...]"
+#   (both have the same length, so every position below is the same).
 #
-# Test document (made up):   start __link[SECRET-1234] after
+# Test document (made up):   start __link[SECRET-1234] after   (or __copy[SECRET-1234])
 # Each scenario: the cursor/selection is prepared, it is noted whether the path was SHOWN, the
 # action is done (with the same commands as the keys: Backspace, Delete, typing...), and the
 # result is judged:
@@ -20,16 +23,16 @@
 # Actions with the clipboard overwrite it: its content is saved and restored if it is text
 # (if it is not, those tests are skipped). It works in the portable copy, saving nothing.
 
-param([switch]$NoClipboard)
+param([switch]$NoClipboard, [ValidateSet('link', 'copy')][string]$Kind = 'link')
 $ErrorActionPreference = 'Stop'
 $script:Root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'npp-tools.ps1')
 
-$work = Join-Path $Root 'build\safety'
+$work = Join-Path $Root $(if ($Kind -eq 'copy') { 'build\safety-copy' } else { 'build\safety' })
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory $work | Out-Null
 $file = Join-Path $work 'S01.stdoer'
-$D0 = "start __link[SECRET-1234] after`nend`n"
+$D0 = "start __$Kind[SECRET-1234] after`nend`n"
 $ORIG = 'SECRET-1234'
 [IO.File]::WriteAllText($file, $D0, (New-Object Text.UTF8Encoding $false))
 
@@ -52,7 +55,7 @@ function Reset-Doc {
     Start-Sleep -Milliseconds 30
 }
 function Path-Shown { (SciStyleMap (SciText)) -match 'r' }
-function Links-Of([string]$text) { [regex]::Matches($text, '__link\[([^\]]*)\]') | ForEach-Object { $_.Groups[1].Value } }
+function Links-Of([string]$text) { [regex]::Matches($text, "__$Kind\[([^\]]*)\]") | ForEach-Object { $_.Groups[1].Value } }
 
 # Judges the result of an action.
 function Judge([string]$before, [bool]$shown, [string]$after, [string]$mapAfter, [bool]$warningActive) {

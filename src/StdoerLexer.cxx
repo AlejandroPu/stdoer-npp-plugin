@@ -46,8 +46,9 @@ namespace
 		int SCI_METHOD Version() const override { return real_->Version(); }
 		void SCI_METHOD SetErrorStatus(int e) override { real_->SetErrorStatus(e); }
 		Sci_Position SCI_METHOD Length() const override { return real_->Length(); }
-		// Python does not see the paths of the links: they are handed over as "xxx" (same
-		// length), so no quote, "#" or brace in a path changes its coloring or folding.
+		// Python does not see the paths of the links (nor the texts of the copy links): they are
+		// handed over as "xxx" (same length), so no quote, "#" or brace in them changes its
+		// coloring or folding.
 		void SCI_METHOD GetCharRange(char* b, Sci_Position p, Sci_Position n) const override
 		{
 			real_->GetCharRange(b, p, n);
@@ -100,7 +101,7 @@ namespace
 				return;
 			std::string text(static_cast<std::size_t>(to - from), '\0');
 			real_->GetCharRange(&text[0], from, to - from);
-			if (text.find("__link[") == std::string::npos)
+			if (!Links::MayContainLinks(text))
 				return;
 			// Line by line so that Find does not cross line breaks.
 			for (Sci_Position l = firstLine; l <= lastLine; ++l)
@@ -164,9 +165,10 @@ namespace
 		ILexer5* py_;
 	};
 
-	// Coloring: Python does it over a text without link paths; afterwards each link is given
-	// its style (see Links.h): "link[" and "]" are the clickable zone, and the path stays
-	// hidden unless the cursor or the selection touch it (state shared with the plugin).
+	// Coloring: Python does it over a text without link paths; afterwards each link (of either
+	// kind, "__link[" or "__copy[") is given its style (see Links.h): "link[" / "copy[" and "]"
+	// are the clickable zone, and the path or text stays hidden unless the cursor or the
+	// selection touch it (state shared with the plugin).
 	// Links are on a single line, so the whole lines of the range are styled.
 	void StyleLinks(IDocument* doc, Sci_PositionU start, Sci_Position length)
 	{
@@ -182,7 +184,7 @@ namespace
 			return;
 		std::string text(static_cast<std::size_t>(to - from), '\0');
 		doc->GetCharRange(&text[0], from, to - from);
-		if (text.find("__link[") == std::string::npos)
+		if (!Links::MayContainLinks(text))
 			return;
 		for (Sci_Position l = firstLine; l <= lastLine; ++l)
 		{

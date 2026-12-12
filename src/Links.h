@@ -1,11 +1,14 @@
-// Stdoer — __link[path] links (pure logic, independent of Scintilla and Windows).
+// Stdoer — __link[path] and __copy[text] links (pure logic, independent of Scintilla and
+// Windows).
 //
-// Rules (DEVELOPMENT.md, "Links"):
-//   - A link is "__link[" + path + "]", all on ONE line. With a single "_" (or none) it is a
-//     disabled link: plain text that does nothing.
+// Rules (DEVELOPMENT.md, "Links" and "Copy links"):
+//   - A link is "__link[" + path + "]" (a click opens it) or "__copy[" + text + "]" (a click
+//     copies the text), all on ONE line. Both share every rule below. With a single "_" (or
+//     none) it is a disabled link: plain text that does nothing.
 //   - The closing "]" is the one that balances the brackets (the path may contain "[ ]").
 //     If the line ends unbalanced, there is no link.
 //   - Several links per line. A "__link[" preceded by another "_" does not count ("___link[").
+//     A link inside another link's brackets is part of its text, not a link of its own.
 //   - Only the text is looked at: quotes and "#" do not matter.
 
 #pragma once
@@ -23,26 +26,38 @@ namespace Links
 	constexpr int kStyleVisiblePath = 51;  // the path, while the cursor or the selection touch it
 	constexpr int kStyleLink = 52;         // "link[" and "]": the clickable zone (hotspot)
 
+	// What a click on the link does.
+	enum class Kind
+	{
+		Link,  // "__link[path]": opens the file, folder or web address
+		Copy,  // "__copy[text]": copies the text to the clipboard
+	};
+
 	// Positions within a line (byte indexes).
 	struct Link
 	{
+		Kind kind = Kind::Link;
 		std::size_t start = 0;         // first "_"
 		std::size_t openBracket = 0;   // "["
 		std::size_t closeBracket = 0;  // matching "]"
 
-		// The path occupies [openBracket + 1, closeBracket). The clickable zone is "link[" + "]":
-		// from start + 2 to closeBracket, both included (without the two "_").
+		// The path (or the text to copy) occupies [openBracket + 1, closeBracket). The clickable
+		// zone is "link[" + "]" (or "copy[" + "]"): from start + 2 to closeBracket, both
+		// included (without the two "_"). "__link[" and "__copy[" have the same length.
 		std::size_t pathStart() const { return openBracket + 1; }
 		std::size_t clickZoneStart() const { return start + 2; }
 	};
 
-	// All the links of a line (without its line break), in order.
+	// All the links of a line (without its line break), of both kinds, in order.
 	std::vector<Link> Find(const char* text, std::size_t length);
 
-	// Disabled links of a line: "_link[" with a SINGLE "_" that does not follow another letter,
-	// digit or "_" (so "my_link[0]" is not mistaken for one). `start` is that "_" (the brackets
-	// are as in a link). They serve the "Enable link" menu item.
+	// Disabled links of a line: "_link[" or "_copy[" with a SINGLE "_" that does not follow
+	// another letter, digit or "_" (so "my_link[0]" is not mistaken for one). `start` is that
+	// "_" (the brackets are as in a link). They serve the "Enable link" menu item.
 	std::vector<Link> FindDisabled(const char* text, std::size_t length);
+
+	// Quick check before looking line by line: does the text contain "__link[" or "__copy["?
+	bool MayContainLinks(const std::string& text);
 
 	// Is the link's path "touched" by the interval [selStart, selEnd] (cursor positions, ends
 	// included)? Used to show the path while it is being edited. `base` is the absolute
@@ -92,6 +107,21 @@ namespace Links
 
 	// Is the path absolute (X:\... or \\server\...)? Relative ones are not opened.
 	bool IsAbsolutePath(const std::wstring& path);
+
+	// ⛔ Can the text of a "__copy[]" be put on the clipboard? It must be non-empty and have no
+	// control characters (C0, DEL, C1, line and paragraph separators) and no invisible
+	// text-direction controls (U+061C, U+200E/F, U+202A-202E, U+2066-2069): pasted into a
+	// terminal, an invisible character could do more than the text shows, or make the tooltip
+	// show a different order than the terminal does. Tabs are control characters too (they are
+	// removed from the ends by Trim, but not accepted inside).
+	bool IsCopyable(const std::wstring& text);
+
+	// The folder where "Open PowerShell here" starts the terminal, for an existing absolute
+	// path: the path itself if it is a folder, otherwise the folder that contains it. Slashes
+	// are normalized to backslashes. Empty if there is none (not absolute, or no parent).
+	// ⛔ The result is only ever used as the process's working directory, never in a command
+	// line.
+	std::wstring TerminalDirectory(const std::wstring& path, bool isFolder);
 
 	// Removes spaces and tabs from both ends of the path.
 	std::string Trim(const std::string& path);
