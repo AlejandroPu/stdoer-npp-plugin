@@ -4,7 +4,7 @@ Notepad++ plugin (C++, x64 Unicode DLL) for the custom language of `.stdoer` fil
 it is and how to install it → [`README.md`](README.md). This guide is for anyone who
 builds, tests or modifies it.
 
-**Status: 0.6.0.** It does the following:
+**Status: 0.7.0.** It does the following:
 
 - Menu *Plugins → Stdoer → About Stdoer*.
 - **External lexer `stdoer`**, associated with the `.stdoer` extension, with no colors of
@@ -13,8 +13,10 @@ builds, tests or modifies it.
   - **folding with `{ }`** (rules below).
 - **Links `__link[path]`**: hidden path, tooltip on mouse hover and a click that opens
   (rules below). `http://` and `https://` addresses open in the browser.
-- **Right-click menu on a link**: Open, Open containing folder, Disable link (on
-  `_link[...]`: Enable link). Outside a link, the normal menu.
+- **Right-click menu on a link**: Open, Open containing folder, Open PowerShell here,
+  Disable link (on `_link[...]`: Enable link). Outside a link, the normal menu.
+- **Copy links `__copy[text]`**: same hiding and rules as links; a click copies the text to
+  the clipboard (rules below).
 
 ## Folding with `{ }`
 
@@ -87,12 +89,16 @@ builds, tests or modifies it.
   - on `__link[...]` (any character of the link, from `_` to `]`): **Open**
     (grayed out if it cannot open: relative or missing path, rejected scheme), **Open
     containing folder** (paths only; if the file does not exist but its folder does, it
-    opens the folder; grayed out if relative), **Disable link**;
-  - on `_link[...]` (a single `_` that does not follow another letter, digit or `_`, so
-    that `my_link[0]` does not count): **Enable link**;
+    opens the folder; grayed out if relative), **Open PowerShell here** (see "Open
+    PowerShell here" below; grayed out on web addresses and rejected schemes, and on paths
+    that are relative, missing or do not respond), **Disable link**;
+  - on `__copy[...]`: **Copy** (grayed out if the text cannot be copied), **Disable link**;
+  - on `_link[...]` or `_copy[...]` (a single `_` that does not follow another letter,
+    digit or `_`, so that `my_link[0]` does not count): **Enable link** (a disabled link
+    offers nothing else);
   - **Open** follows the same rules as the click; it never runs anything;
-  - **Enable / Disable** add or remove a `_` and are **the only thing the plugin writes to
-    the document**: a single undo action (one Ctrl+Z), only on request, and only if the
+  - **Enable / Disable** (of either kind) add or remove a `_` and are **the only thing the
+    plugin writes to the document**: a single undo action (one Ctrl+Z), only on request, and only if the
     text is still the expected one; grayed out when the document is read-only. Limitation:
     a link attached to a letter (`see__link[x]`) can be disabled, but its `_link[x]` no
     longer counts as "disabled" for the menu (because of the letter rule above).
@@ -129,6 +135,75 @@ builds, tests or modifies it.
   real popup menu → option chosen with the keyboard); a physical mouse click does the
   same, but that remains a manual test.
 - It was not tested in the secondary Notepad++ view (the plugin hooks both).
+
+## Open PowerShell here
+
+Right-click menu item on a path link (`__link[...]`).
+
+- **Where:** a link to a folder → that folder; a link to a file → the folder that contains
+  it (`Links::TerminalDirectory`; a file in a drive root gives `C:\`, not `C:`). Grayed out
+  where there is no folder to open: web addresses, rejected schemes, relative paths, paths
+  that do not exist or do not respond (the same 300 ms limit as the menu's other checks;
+  1 s when the item is chosen). A disabled link only offers *Enable link*.
+- **How it starts** (`StartTerminal` in `src\LinksUI.cpp`):
+  1. **Windows Terminal**: `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`, started with the
+     fixed command line `wt.exe -d . "<System32>\WindowsPowerShell\v1.0\powershell.exe" -NoLogo`.
+     `-d .` is "the working directory of this process", which is the folder. Windows
+     PowerShell is asked for by its full path so that Windows Terminal does not open its
+     default profile (which may not be PowerShell).
+  2. If `wt.exe` is not installed or does not start: the same `powershell.exe` in a new
+     console window (`CREATE_NEW_CONSOLE`), also with the folder as working directory.
+- ⛔ **Nothing from the document ever reaches a command line.** The folder is only the
+  `lpCurrentDirectory` of `CreateProcess`, which Windows never parses as a command: a folder
+  called `a;b & c [1] $(x)` is just that directory (`wt` treats `;` as a command separator,
+  so a path in its command line would be a hole). Both programs are started by their **full
+  path** (built from `SHGetFolderPath(CSIDL_LOCAL_APPDATA)` and `GetSystemDirectory`), so
+  nothing is searched in the folder (which is document-controlled) or in `PATH`. The
+  command lines are string literals in the source.
+- **It starts no command:** no `claude`, nothing typed in the terminal; the user types.
+  (Pre-typing text was considered and deferred: see the design notes.)
+- The folder is checked (it exists and is a folder) right before starting. If it cannot be
+  checked, or both launches fail (for example a folder path longer than `MAX_PATH`), nothing
+  happens and the log says why.
+- Not tested: a folder on a network share (`\\server\share\...`) as the working directory.
+
+## Copy links `__copy[text]`
+
+- **What a copy link is:** `__copy[` + text + `]`, on a single line. Everything in "Links"
+  about the syntax applies: the closing `]` is the one that balances the brackets, several
+  per line, `_copy[...]` (single `_`) or unclosed is plain text, `___copy[` does not count,
+  it is case-sensitive, and a link inside another link's brackets is part of its text
+  (`__link[a __copy[b] c]` is one link). `Links::Find` returns both kinds, in order, with
+  `Link::kind`.
+- **Hiding, showing and protection are the same as for links**, with the same Scintilla
+  styles (50, 51, 52): the text is hidden and read-only; it is shown while the cursor or a
+  selection touches it; Python does not see it (so quotes, `#` or braces in it change
+  nothing); "Replace All" is detected. The snapshot of each document also records the kind,
+  so turning a `__link[` into a `__copy[` (or the other way) is a change that gets exposed
+  too; the warning under the line says "The text of this copy link was changed without being
+  visible...".
+- **Left click on `copy[]`** (not on the `__`; with Shift, Ctrl or Alt it only selects): the
+  text, with spaces and tabs removed from both ends, is put on the clipboard as Unicode text
+  (`CF_UNICODETEXT`) and a **"Copied"** tip appears next to the link for 1.5 s (a Scintilla
+  calltip with a timer; anything that hides tooltips hides it earlier). If another program
+  holds the clipboard, it retries for ~200 ms and then says "Could not copy: the clipboard
+  is busy". **Nothing is run and nothing is typed anywhere.**
+- ⛔ **What cannot be copied:** an empty text, or one with a control character (C0 including
+  tab, DEL, C1, and the line and paragraph separators U+2028/2029) or an invisible
+  text-direction control (U+061C, U+200E/F, U+202A-202E, U+2066-2069); see
+  `Links::IsCopyable`. A click then copies nothing and says "Nothing copied: the text is
+  empty or has control characters". Reason: the text ends up pasted into a terminal, and an
+  invisible character (an escape sequence, a Ctrl+C, a right-to-left override that makes the
+  tooltip show a different order than the terminal does...) could do more than the text
+  shows. Ordinary right-to-left text (Hebrew, Arabic) is fine. Shell characters (`; & | " $ ` ...) are plain text and are copied as they are: the
+  plugin cannot know which shell it will be pasted into, and the tooltip shows exactly what
+  will be copied.
+- **Tooltip on hover:** the text itself; `(empty text: nothing to copy)` or `(not copied: the
+  text has control characters)` when it cannot be copied.
+- **Right-click menu:** **Copy** (same as the click; grayed out when not copyable) ·
+  **Disable link**; on `_copy[...]`: **Enable link**.
+- Copying a selection that includes a copy link also copies its hidden text (it is part of
+  the text), exactly as for links.
 
 ## Requirements
 
@@ -247,13 +322,14 @@ calling Windows. It includes a network path that does not respond (the click mus
 in ~1 s).
 
 ```
-.\tests\link-safety.ps1 [-NoClipboard]
+.\tests\link-safety.ps1 [-NoClipboard] [-Kind link|copy]
 ```
 
 Safety sweep of the hidden text (331 scenarios with the clipboard, 215 without it):
 typing, Backspace, Delete with the cursor at every position of a link, selections,
 replace, "Replace All" with the real dialog, Undo/Redo. Criterion: no action changes the
-hidden path without it being visible.
+hidden path without it being visible. `-Kind copy` runs the same sweep on a `__copy[...]`
+(the text that ends up pasted into a terminal matters as much as a path).
 
 ```
 .\tests\test-link-persistence.ps1
@@ -277,9 +353,33 @@ saves `npp-portable\config.xml` to `build\config-original.xml` and always restor
 ```
 
 Right-click menu through the real path (`WM_CONTEXTMENU`, real popup menu read with
-`MN_GETHMENU`, option chosen with the keyboard): options by link type, normal menu
-outside a link, each option, Enable/Disable with a single Undo, read-only, and the menu
-from the keyboard.
+`MN_GETHMENU`, option chosen with the keyboard): options by link type (including
+`__copy[...]`), normal menu outside a link, each option, Enable/Disable with a single Undo,
+read-only, and the menu from the keyboard. For *Open PowerShell here* it checks the folder the
+plugin would start in (file → its folder, folder → itself, a folder called
+`weird;name & [1] $(x)` → exactly that) and that it is grayed out where it must be.
+
+```
+.\tests\test-copy.ps1        (run it with: powershell -STA -File .\tests\test-copy.ps1)
+```
+
+`__copy[]` with the **real clipboard**: a simulated click and the menu's *Copy* put exactly
+the right text on it (spaces at the ends removed; accents and CJK, shell characters, balanced
+brackets and a 3000-character text untouched); an empty text, a tab, ESC, Ctrl+C or DEL inside,
+Shift + click, a click on the `__`, a disabled link and plain text leave it alone; the
+document never changes. The clipboard is saved first and restored if it held only text
+(otherwise the test does not run).
+
+```
+.\tests\test-terminal.ps1 [-Fallback]
+```
+
+*Open PowerShell here* **for real**: it opens a terminal window for a moment, twice. On the
+process that appears it checks that it is Windows PowerShell, that its working directory (read
+from the process) is the test folder, that its command line does not contain the folder name,
+and (without `-Fallback`) that it runs inside Windows Terminal; with `-Fallback`
+(`STDOER_NO_WT`) the plain PowerShell window the plugin falls back to. It closes only the new
+window and the shell whose working directory is its own test folder.
 
 ```
 .\tests\test-web.ps1
@@ -295,13 +395,18 @@ goes into versioned files (no paths or names of personal documents). The files i
 path at run time and write the result to `build\` or `samples\`.
 
 Test environment variables (only the test scripts set them): `STDOER_LOG=<file>` (the
-plugin logs what it does) and `STDOER_NO_SHELL=1` (it does not call Windows; it also
+plugin logs what it does), `STDOER_NO_SHELL=1` (it does not call Windows: it opens nothing,
+starts no terminal and leaves the clipboard alone, it only logs what it would do; it also
 enables the private `NPPM_MSGTOPLUGIN` message the tests use: 1 = tooltip, 2 = log the
-menu options, 3 = left click, 11..14 = choose Open / Folder / Disable / Enable).
+menu options, 3 = left click, 11..16 = choose Open / Folder / Disable / Enable / PowerShell
+here / Copy) and `STDOER_NO_WT=1` (*Open PowerShell here* skips Windows Terminal and uses the
+fallback).
 
-`tests\unit\run.cmd` builds and runs unit tests of the link parser; it creates a
-standalone `.exe` that some antivirus programs flag heuristically: it is not used in the
-normal workflow (the same rules are tested through the portable copy).
+`tests\unit\run.cmd` builds and runs unit tests of `src\Links.cpp`: the parser for both
+kinds (`Find`, `FindDisabled`), `IsCopyable`, `TerminalDirectory` and the path
+classification. It is what CI runs; it creates a standalone `.exe` that some antivirus
+programs flag heuristically, so it is not part of the normal local workflow (the same rules
+are tested through the portable copy).
 
 ## How the lexer works (for anyone modifying it)
 
@@ -312,11 +417,12 @@ normal workflow (the same rules are tested through the portable copy).
   Notepad++ sets for Python (`fold`, `fold.compact=0`, `fold.quotes.python=1`). Nobody
   sets them for an external lexer, so they are set here. The layer delegates everything
   to Python except `Lex` and `Fold`.
-- **Python does not see link paths:** the document it receives is a "shadow document"
-  that forwards everything to the real one but replaces the bytes of each link path with
-  `x`. That way quotes, `#` or `'''` inside a path do not change its coloring or folding.
+- **Python does not see link paths** (nor the text of copy links): the document it receives
+  is a "shadow document" that forwards everything to the real one but replaces the bytes of
+  each link path with `x`. That way quotes, `#` or `'''` inside a path do not change its coloring or folding.
 - **`Lex`:** Python colors the range over the text without paths; then `StyleLinks`
-  gives each link in those lines style 52 for `link[` and `]`, and 50 or 51 for the path
+  gives each link (either kind) in those lines style 52 for `link[` / `copy[` and `]`, and
+  50 or 51 for the path
   (51 if the cursor or the selection touches it, or it is "exposed"; state shared with the
   plugin in `Links.cpp`). The "styled up to" position is returned at the end of the
   range so that Scintilla does not ask for the same thing again.
@@ -351,10 +457,10 @@ extracted into `npp-portable\`. It is in `.gitignore`.
 - `src\StdoerLexer.cxx` — external lexer entry points, the layer over Python and the
   shadow document (own code).
 - `src\Braces.h`, `src\Braces.cpp` — `{ }` rules, independent of Scintilla (own code).
-- `src\Links.h`, `src\Links.cpp` — link parser, file classification and shared state,
-  independent of Scintilla (own code).
+- `src\Links.h`, `src\Links.cpp` — parser of both link kinds, file classification, copy
+  and terminal-folder rules and shared state, independent of Scintilla (own code).
 - `src\LinksUI.h`, `src\LinksUI.cpp` — view styles, showing the path, tooltip, click,
-  opening and the warning after "Replace All" (own code).
+  opening, copying, starting the terminal and the warning after "Replace All" (own code).
 - `config\Stdoer.xml` — lexer registration in Notepad++.
 - `third_party\plugintemplate\` — plugin interface headers (GPL v2+, unmodified).
   `third_party\lexilla\` — Lexilla 5.4.5 (HPND, unmodified). Origin and licenses in
