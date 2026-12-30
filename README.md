@@ -7,7 +7,7 @@ copies to the clipboard.
 
 **The name:** *Stdoer* comes from "Self-task doer".
 
-**Version 0.7.0.** Tested on Notepad++ 8.8.2 x64.
+**Version 0.7.0.** Tested on Notepad++ 8.9.9.1 x64.
 
 ---
 
@@ -160,7 +160,7 @@ in `Stdoer-0.7.0-x64.zip`.
 
 ## Known limitations
 
-- Tested only on Notepad++ 8.8.2 x64.
+- Tested on Notepad++ 8.9.9.1 x64 (earlier versions tested on 8.8.2 x64).
 - Another plugin that replaces text on its own, or "Replace in Files", can change a
   hidden path without warning.
 - Copying text that contains a link or a copy link also copies the hidden path or text

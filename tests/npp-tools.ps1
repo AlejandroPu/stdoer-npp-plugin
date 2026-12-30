@@ -200,6 +200,16 @@ function SciText {
     [Text.Encoding]::UTF8.GetString($b, 0, [int]$n)
 }
 
+# Active Scintilla lexer name (e.g. "stdoer", "python"), independent of Notepad++'s numeric LangType.
+function SciLexerName {
+    [long]$ret = 0
+    $b = [NppT]::ReceiveBytes($script:VNpp, 4012, 0, 64, [ref]$ret)   # SCI_GETLEXERLANGUAGE
+    if ($ret -le 0) { return '' }
+    $len = [Array]::IndexOf($b, [byte]0)
+    if ($len -lt 0) { $len = [int]$ret }
+    [Text.Encoding]::ASCII.GetString($b, 0, $len)
+}
+
 # Style map of each byte of the active document: each style -> one character
 # (l = link "link[" or "]" (52), h = hidden path (50), r = visible path (51), . = other).
 function SciStyleMap([string]$text) {

@@ -212,7 +212,7 @@ Right-click menu item on a path link (`__link[...]`).
 - Visual Studio or its Build Tools, with C++ x64 (MSVC + Windows SDK); tested with Build
   Tools 2026. `build.cmd` finds it by itself with `vswhere` (see `find-vc.cmd`); to
   use another one: `set STDOER_VCVARS=<path to vcvars64.bat>`.
-- Portable Notepad++ 8.8.2 x64 in `npp-portable\` (not in git; see below).
+- Portable Notepad++ 8.9.9.1 x64 in `npp-portable\` (not in git; see below).
 
 ## Building
 
@@ -448,9 +448,9 @@ are tested through the portable copy).
 
 ## Rebuilding `npp-portable\`
 
-It is a copy of the official zip `npp.8.8.2.portable.x64.zip` from
-https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.8.2
-(SHA-256 `26e480873fc2bdf39eaedf936bcaae75430089d802381abad2589060c0ef703d`),
+It is a copy of the official zip `npp.8.9.9.1.portable.x64.zip` from
+https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.9.9.1
+(SHA-256 `cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779`),
 extracted into `npp-portable\`. It is in `.gitignore`.
 
 ## Structure
