@@ -50,11 +50,12 @@ Verdict 'after resetting the styles (STYLECLEARALL) and moving the cursor: hidde
 
 # 3) change the document's language to Python and back to Stdoer
 $NPPM_SETCURRENTLANGTYPE = $NPPMSG + 6
+$stdoerLang = NppMsg $NPPM_GETBUFFERLANGTYPE (NppMsg $NPPM_GETCURRENTBUFFERID) 0
 [void](NppMsg $NPPM_SETCURRENTLANGTYPE 0 22)           # L_PYTHON
 Start-Sleep -Milliseconds 600; [void](Sci 4003 0 -1); Nudge
 $m = (SciStyleMap (SciText)).Split("`n")[0]
 Verdict 'as Python: the text is fully visible (nothing hidden) and styles normal' (($m -notmatch 'h') -and ((Sci 2491 50) -eq 1) -and ((Sci 2493 52) -eq 0)) ("map=$m " + (Attributes))
-[void](NppMsg $NPPM_SETCURRENTLANGTYPE 0 95)           # L_EXTERNAL (Stdoer)
+[void](NppMsg $NPPM_SETCURRENTLANGTYPE 0 $stdoerLang)  # back to Stdoer (L_EXTERNAL)
 Start-Sleep -Milliseconds 800; [void](Sci 4003 0 -1); Nudge
 Verdict 'back to Stdoer: path hidden again' ((Hidden) -and (Sci 2491 50) -eq 0 -and (Sci 2492 50) -eq 0) ("map=" + ((SciStyleMap (SciText)).Split("`n")[0]) + ' ' + (Attributes))
 
