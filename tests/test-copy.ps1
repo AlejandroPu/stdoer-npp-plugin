@@ -57,6 +57,10 @@ foreach ($c in $cases) { $lines += ('__copy[' + $c.text + ']') }
 foreach ($c in $blocked) { $lines += ('__copy[' + $c.text + ']') }
 $lines += '_copy[disabled text, must not copy]'
 $lines += 'plain line'
+$linkPathLine = $lines.Count
+$lines += '__link[C:\Stdoer\demo\note [1].txt]'
+$linkUrlLine = $lines.Count
+$lines += '__link[  https://example.com/path?a=1&b=2  ]'
 $lines += ''
 $original = ($lines -join "`n")
 [IO.File]::WriteAllText($doc, $original, (New-Object Text.UTF8Encoding $false))
@@ -106,7 +110,17 @@ try {
     SetClip $sentinel
     $items = Npp-ContextMenu ((LineStart 0) + 3) -Choose -Down 1
     $got = WaitClip
-    Verdict 'menu Copy: the text is on the clipboard' ($got -ceq $cases[0].want) "got [$got]"
+    Verdict 'menu Copy (__copy[]): the text is on the clipboard' ($got -ceq $cases[0].want) "got [$got]"
+    Start-Sleep -Milliseconds 300
+    SetClip $sentinel
+    $items = Npp-ContextMenu ((LineStart $linkPathLine) + 3) -Choose -Down 4
+    $got = WaitClip
+    Verdict 'menu Copy path (__link[path]): the path is on the clipboard' ($got -ceq 'C:\Stdoer\demo\note [1].txt') "got [$got]"
+    Start-Sleep -Milliseconds 300
+    SetClip $sentinel
+    $items = Npp-ContextMenu ((LineStart $linkUrlLine) + 3) -Choose -Down 3
+    $got = WaitClip
+    Verdict 'menu Copy URL (__link[url]): the trimmed URL is on the clipboard' ($got -ceq 'https://example.com/path?a=1&b=2') "got [$got]"
     Start-Sleep -Milliseconds 300
 
     Write-Host '--- clicks that must leave the clipboard alone'

@@ -7,7 +7,7 @@ copies to the clipboard.
 
 **The name:** *Stdoer* comes from "Self-task doer".
 
-**Version 0.7.0.** Tested on Notepad++ 8.9.9.1 x64.
+**Version 0.8.0.** Tested on Notepad++ 8.9.9.1 x64.
 
 ---
 
@@ -89,9 +89,9 @@ Supplier: __link[https://www.example.com]
 - **Hovering with the mouse** shows a tooltip with the full path, and warns if it does
   not exist.
 - **Left click** on `link[]` opens the file, the folder or the web page.
-- **Right click**: Open, Open containing folder, Open PowerShell here and Disable link. A
-  disabled link (`_link[...]`, with a single underscore) is plain text and can be enabled
-  again from the same menu.
+- **Right click**: Open, Open containing folder, Open PowerShell here, Copy path / Copy URL
+  and Disable link. A disabled link (`_link[...]`, with a single underscore) is plain text
+  and can be enabled again from the same menu.
 - **Open PowerShell here** (right click on a link to a path): opens a terminal in that
   folder, or in the folder that contains the file. It uses Windows Terminal if you have it
   and a plain PowerShell window if not. The terminal starts empty: nothing from the document
@@ -146,7 +146,7 @@ A document with links or copy links should not be able to cause harm when opened
 ## Installation
 
 The compiled `Stdoer.dll` and `Stdoer.xml` are on this repository's **Releases** page,
-in `Stdoer-0.7.0-x64.zip`.
+in `Stdoer-0.8.0-x64.zip`.
 
 1. Close Notepad++.
 2. Copy both files into the Notepad++ installation folder:
