@@ -12,11 +12,11 @@ $samples = Join-Path $root 'samples'
 if (-not (Test-Path $samples)) { New-Item -ItemType Directory $samples | Out-Null }
 
 $demo = @"
-Links demo (stdoer 0.7.0)
+Links demo (stdoer 0.8.0)
 All of this is made up: the links point to test files inside the plugin's folder.
 Hover the mouse over a link (tooltip with the path) and click on "link[]" to open it.
-RIGHT click on a link: menu with Open, Open containing folder, Open PowerShell here and
-Disable link (on a disabled one, Enable link). Ctrl+Z undoes each change in a single step.
+RIGHT click on a link: menu with Open, Open containing folder, Open PowerShell here, Copy path /
+Copy URL and Disable link (on a disabled one, Enable link). Ctrl+Z undoes each change in a single step.
 
 1. Text: opens in a Notepad++ tab
    __link[$obj\text.txt]

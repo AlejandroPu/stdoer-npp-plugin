@@ -50,7 +50,9 @@ $lines = @(
     '__copy[]',
     "__copy[a`tb]",
     "__link[$weird]",
-    "__link[$weird\note.txt]"
+    "__link[$weird\note.txt]",
+    '__link[]',
+    "__link[a`tb]"
 )
 $original = ($lines -join "`n") + "`n"
 [IO.File]::WriteAllText($docS, $original, (New-Object Text.UTF8Encoding $false))
@@ -81,19 +83,21 @@ Npp-Activate $iS; Start-Sleep -Milliseconds 600
 [void](Sci 4003 0 -1)
 Verdict 'the document is as it was (start)' ((DocText) -eq $original)
 
-$A4 = 'Open | Open containing folder | Open PowerShell here | Disable link'
+$A4 = 'Open | Open containing folder | Open PowerShell here | Copy path | Disable link'
 Write-Host '--- options according to the link'
 $cases = @(
     @{ n = 'link to a text file';                  l = 1;  k = 2; e = $A4 },
     @{ n = 'link to a folder';                     l = 2;  k = 2; e = $A4 },
     @{ n = 'link to an .exe (Open shows its folder)'; l = 3; k = 2; e = $A4 },
-    @{ n = 'broken link (does not exist)';         l = 4;  k = 2; e = 'Open (grayed) | Open containing folder | Open PowerShell here (grayed) | Disable link' },
+    @{ n = 'broken link (does not exist)';         l = 4;  k = 2; e = 'Open (grayed) | Open containing folder | Open PowerShell here (grayed) | Copy path | Disable link' },
     @{ n = 'disabled link (_link[)';               l = 5;  k = 1; e = 'Enable link' },
-    @{ n = 'https web address';                    l = 6;  k = 2; e = 'Open | Open PowerShell here (grayed) | Disable link' },
-    @{ n = 'rejected scheme (javascript:)';        l = 7;  k = 2; e = 'Open (grayed) | Open PowerShell here (grayed) | Disable link' },
-    @{ n = 'relative path';                        l = 8;  k = 2; e = 'Open (grayed) | Open containing folder (grayed) | Open PowerShell here (grayed) | Disable link' },
+    @{ n = 'https web address';                    l = 6;  k = 2; e = 'Open | Open PowerShell here (grayed) | Copy URL | Disable link' },
+    @{ n = 'rejected scheme (javascript:)';        l = 7;  k = 2; e = 'Open (grayed) | Open PowerShell here (grayed) | Copy | Disable link' },
+    @{ n = 'relative path';                        l = 8;  k = 2; e = 'Open (grayed) | Open containing folder (grayed) | Open PowerShell here (grayed) | Copy path | Disable link' },
     @{ n = 'link inside a { } region';             l = 12; k = 6; e = $A4 },
     @{ n = 'link to a folder whose name has ; & [ ] $'; l = 19; k = 2; e = $A4 },
+    @{ n = 'empty link (__link[])';                l = 21; k = 2; e = 'Open (grayed) | Open containing folder (grayed) | Open PowerShell here (grayed) | Copy path (grayed) | Disable link' },
+    @{ n = 'link with a control character (tab)';  l = 22; k = 2; e = 'Open (grayed) | Open containing folder (grayed) | Open PowerShell here (grayed) | Copy path (grayed) | Disable link' },
     @{ n = 'copy link';                            l = 15; k = 2; e = 'Copy | Disable link' },
     @{ n = 'disabled copy link (_copy[)';          l = 16; k = 2; e = 'Enable link' },
     @{ n = 'copy link with an empty text';         l = 17; k = 2; e = 'Copy (grayed) | Disable link' },
@@ -183,6 +187,26 @@ foreach ($c in @(@(4, 'a broken path'), @(6, 'a web address'), @(7, 'a rejected 
 }
 Verdict 'the menu never offered PowerShell here on a disabled link' ((Summary (Npp-ContextMenu ((LineStart 5) + 2))) -eq 'Enable link')
 
+# __link[...]: Copy path / Copy URL / Copy (nothing is really copied: STDOER_NO_SHELL)
+Write-Host '--- links: Copy path / Copy URL / Copy (nothing is really copied)'
+$r = Choose 1 2 4
+Verdict 'Copy path on a text file: logs the path and shows "Copied"' (($r.Log -match ([regex]::Escape("copy: $obj\text.txt"))) -and ($r.Log -match 'notice: Copied')) $r.Log
+$r = Choose 4 2 4
+Verdict 'Copy path on a broken link: still copies the path' (($r.Log -match ([regex]::Escape("copy: $obj\does-not-exist.txt"))) -and ($r.Log -match 'notice: Copied')) $r.Log
+$r = Choose 8 2 4
+Verdict 'Copy path on a relative path: still copies the path' (($r.Log -match ([regex]::Escape('copy: tests\targets\text.txt'))) -and ($r.Log -match 'notice: Copied')) $r.Log
+$r = Choose 6 2 3
+Verdict 'Copy URL on an https address: logs the URL and shows "Copied"' (($r.Log -match ([regex]::Escape('copy: https://notepad-plus-plus.org/'))) -and ($r.Log -match 'notice: Copied')) $r.Log
+$r = Choose 7 2 3
+Verdict 'Copy on a rejected scheme: logs the text and shows "Copied"' (($r.Log -match ([regex]::Escape('copy: javascript:alert(1)'))) -and ($r.Log -match 'notice: Copied')) $r.Log
+foreach ($c in @(@(21, 'an empty link'), @(22, 'a link with a tab'))) {
+    $before = @(LogLines).Count
+    [void][NppT]::MessageToPlugin($script:HNpp, 'Stdoer.dll', 16, [int64]((LineStart $c[0]) + 3))
+    Start-Sleep -Milliseconds 500
+    $new = (@(LogLines)[$before..99999] | Where-Object { $_ }) -join ' | '
+    Verdict "Copy path on $($c[1]): not available, nothing is done" (($new -match 'is not available') -and ($new -notmatch 'copy:')) $new
+}
+
 # __copy[...]: the menu's Copy
 Write-Host '--- copy links: Copy (nothing is really copied: the clipboard is left alone)'
 $r = Choose 15 2 1
@@ -215,7 +239,7 @@ Write-Host '--- Disable / Enable'
 Npp-Activate $iS; Start-Sleep -Milliseconds 400
 [void](Sci 2175)                 # SCI_EMPTYUNDOBUFFER: the undo history starts empty
 $before = DocText
-$r = Choose 1 2 4
+$r = Choose 1 2 5
 $after = DocText
 $expected = $before.Remove((LineStart 1), 1)
 Verdict 'Disable link: removes exactly ONE "_" (and nothing else)' ($after -eq $expected) $r.Log
@@ -239,14 +263,14 @@ Verdict '   and there is nothing more to undo' ((Sci 2174) -eq 0)
 
 # several times in a row, back and forth
 $before = DocText
-foreach ($i in 1..3) { [void](Choose 1 2 4); [void](Choose 1 2 1) }
+foreach ($i in 1..3) { [void](Choose 1 2 5); [void](Choose 1 2 1) }
 Verdict '3 times Disable+Enable in a row: it ends up as at the start' ((DocText) -eq $before)
 foreach ($i in 1..6) { [void](Sci 2176) }
 Verdict '   and 6 Undos (one per action) leave it as at the start' ((DocText) -eq $original)
 
 # web: Disable and Enable an address
 $before = DocText
-[void](Choose 6 2 3)
+[void](Choose 6 2 4)
 Verdict 'Disable a web address: removes one "_"' ((DocText) -eq $before.Remove((LineStart 6), 1))
 [void](Choose 6 2 1)
 Verdict 'and Enable leaves it as it was' ((DocText) -eq $before)
@@ -258,7 +282,7 @@ Verdict 'cancelled menus (5 links): the document does not change' ((DocText) -eq
 
 Write-Host '--- read-only'
 [void](Sci 2171 1)              # SCI_SETREADONLY
-Verdict 'read-only: Disable is grayed out' ((Summary (Npp-ContextMenu ((LineStart 1) + 2))) -eq 'Open | Open containing folder | Open PowerShell here | Disable link (grayed)')
+Verdict 'read-only: Disable is grayed out' ((Summary (Npp-ContextMenu ((LineStart 1) + 2))) -eq 'Open | Open containing folder | Open PowerShell here | Copy path | Disable link (grayed)')
 Verdict 'read-only: Enable is grayed out' ((Summary (Npp-ContextMenu ((LineStart 5) + 2))) -eq 'Enable link (grayed)')
 $before = DocText
 [void][NppT]::MessageToPlugin($script:HNpp, 'Stdoer.dll', 13, [int64]((LineStart 1) + 3))

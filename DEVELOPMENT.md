@@ -4,7 +4,7 @@ Notepad++ plugin (C++, x64 Unicode DLL) for the custom language of `.stdoer` fil
 it is and how to install it → [`README.md`](README.md). This guide is for anyone who
 builds, tests or modifies it.
 
-**Status: 0.7.0.** It does the following:
+**Status: 0.8.0.** It does the following:
 
 - Menu *Plugins → Stdoer → About Stdoer*.
 - **External lexer `stdoer`**, associated with the `.stdoer` extension, with no colors of
@@ -14,7 +14,8 @@ builds, tests or modifies it.
 - **Links `__link[path]`**: hidden path, tooltip on mouse hover and a click that opens
   (rules below). `http://` and `https://` addresses open in the browser.
 - **Right-click menu on a link**: Open, Open containing folder, Open PowerShell here,
-  Disable link (on `_link[...]`: Enable link). Outside a link, the normal menu.
+  Copy path / Copy URL, Disable link (on `_link[...]`: Enable link). Outside a link, the
+  normal menu.
 - **Copy links `__copy[text]`**: same hiding and rules as links; a click copies the text to
   the clipboard (rules below).
 
@@ -91,7 +92,12 @@ builds, tests or modifies it.
     containing folder** (paths only; if the file does not exist but its folder does, it
     opens the folder; grayed out if relative), **Open PowerShell here** (see "Open
     PowerShell here" below; grayed out on web addresses and rejected schemes, and on paths
-    that are relative, missing or do not respond), **Disable link**;
+    that are relative, missing or do not respond), **Copy path** (on paths) / **Copy URL**
+    (on web addresses) / **Copy** (on rejected schemes) — copies the trimmed target between
+    `[` and `]` to the clipboard with the same `Links::IsCopyable` check and `"Copied"`
+    notice as `__copy[...]` (grayed out if empty or containing control/invisible characters;
+    enabled even if the path is relative or missing, or the document is read-only),
+    **Disable link**;
   - on `__copy[...]`: **Copy** (grayed out if the text cannot be copied), **Disable link**;
   - on `_link[...]` or `_copy[...]` (a single `_` that does not follow another letter,
     digit or `_`, so that `my_link[0]` does not count): **Enable link** (a disabled link
@@ -365,12 +371,13 @@ plugin would start in (file → its folder, folder → itself, a folder called
 .\tests\test-copy.ps1        (run it with: powershell -STA -File .\tests\test-copy.ps1)
 ```
 
-`__copy[]` with the **real clipboard**: a simulated click and the menu's *Copy* put exactly
-the right text on it (spaces at the ends removed; accents and CJK, shell characters, balanced
-brackets and a 3000-character text untouched); an empty text, a tab, ESC, Ctrl+C or DEL inside,
-Shift + click, a click on the `__`, a disabled link and plain text leave it alone; the
-document never changes. The clipboard is saved first and restored if it held only text
-(otherwise the test does not run).
+`__copy[]` (and `__link[]`'s *Copy path* / *Copy URL*) with the **real clipboard**: a
+simulated click and the menu's *Copy* / *Copy path* / *Copy URL* put exactly the right text
+on it (spaces at the ends removed; accents and CJK, shell characters, balanced brackets and
+a 3000-character text untouched); an empty text, a tab, ESC, Ctrl+C or DEL inside, Shift +
+click, a click on the `__`, a disabled link and plain text leave it alone; the document
+never changes. The clipboard is saved first and restored if it held only text (otherwise the
+test does not run).
 
 ```
 .\tests\test-terminal.ps1 [-Fallback]

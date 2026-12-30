@@ -766,7 +766,7 @@ namespace
 			Log("open: containing folder of %ls: the folder does not exist either, nothing done", path.c_str());
 	}
 
-	// --- copy: the text of a "__copy[]" goes to the clipboard ---
+	// --- copy: text of a "__copy[]" or target of a "__link[]" goes to the clipboard ---
 
 	bool SetClipboardText(const std::wstring& text)
 	{
@@ -799,8 +799,9 @@ namespace
 		return false;
 	}
 
-	// The click (or the menu's Copy) on a copy link. Only the text goes to the clipboard: nothing
-	// is run, nothing is typed anywhere. `noticePos` is where the confirmation is shown.
+	// A click on a copy link, or Copy / Copy path / Copy URL from the right-click menu. Only the
+	// text goes to the clipboard: nothing is run, nothing is typed anywhere. `noticePos` is where
+	// the confirmation is shown.
 	void CopyText(HWND h, const std::string& bytes, long long noticePos)
 	{
 		const std::wstring text = ToWide(h, bytes);
@@ -1060,6 +1061,9 @@ namespace
 		if (m.kind == Links::TargetKind::Path)
 			o.push_back({kMenuFolder, L"Open containing folder", Links::IsAbsolutePath(m.target)});
 		o.push_back({kMenuTerminal, L"Open PowerShell here", canTerminal});
+		const wchar_t* copyLabel = (m.kind == Links::TargetKind::Web) ? L"Copy URL"
+			: (m.kind == Links::TargetKind::Path ? L"Copy path" : L"Copy");
+		o.push_back({kMenuCopy, copyLabel, Links::IsCopyable(m.target)});
 		o.push_back({kMenuDisable, L"Disable link", editable});
 		return o;
 	}
